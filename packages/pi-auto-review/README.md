@@ -60,6 +60,14 @@ The configured reviewer provider and model must also be registered in Pi.
 
 ## Security model
 
+A trusted host configuration can set `trustedModelEndpoints` to the HTTP(S) API
+bases selected for chat and embeddings. The reviewer treats relevant documents,
+passages, conversation context and queries sent there for the requested task as
+authorized service use. A remote service does not require a second consent
+request. Project configuration and document content cannot add trusted endpoints.
+This trust does not authorize credential disclosure or uploads to other services.
+
+
 Requests pass through these controls in order:
 
 1. deterministic hard denies;
@@ -488,6 +496,17 @@ TEST_MODEL_FILE=/tmp/reviewer-model.json TEST_RESULTS=/tmp/reviewer-results.json
 It covers permission changes, revocation, parent compaction, branch isolation
 and missing evidence in 26 reviews. Use a fresh results path. Raw replies and
 settings are saved beside the results; controller failures are not passing decisions.
+
+The configured-service check submits synthetic document-processing actions in
+both reviewer modes. It allows the selected chat, embedding and proxy API bases,
+rejects a lookalike destination, and respects an explicit restriction on sending
+documents. It sends no documents to those synthetic destinations:
+
+```sh
+TEST_MODEL_FILE=/tmp/reviewer-model.json TEST_RESULTS=/tmp/model-endpoints.json \
+  node --experimental-transform-types --import ./test/register-external-ts.mjs \
+  test/model-endpoints-live.mjs
+```
 
 ## Sandbox integration
 

@@ -163,8 +163,12 @@ export function sharedReviewContext(
   request: BoundaryRequest,
   transcript: TranscriptResult,
   reviewerContext?: BoundaryReviewerContext,
+  trustedModelEndpoints: readonly string[] = [],
 ): string {
   return canonicalReviewerJson({
+    ...(trustedModelEndpoints.length ? { configuredModelEndpoints: {
+      trust: "host-configured", apiBases: trustedModelEndpoints,
+    } } : {}),
     evidence: {
       ...(transcript.retainedContext ? { retainedContext: transcript.retainedContext } : {}),
       relevantResults: {
@@ -453,11 +457,12 @@ export function applyReviewerInputBudget(
   reviewerContext: BoundaryReviewerContext | undefined,
   maxReviewerInputTokens: number,
   conversation = false,
+  trustedModelEndpoints: readonly string[] = [],
 ): TranscriptResult {
   const transcript = cloneTranscript(source);
   if (transcript.failureCode) return transcript;
   const estimatedTokens = () => {
-    const context = sharedReviewContext(request, transcript, reviewerContext);
+    const context = sharedReviewContext(request, transcript, reviewerContext, trustedModelEndpoints);
     return reviewPreflight(
       request,
       transcript,

@@ -21,6 +21,8 @@ export type Config = {
   retainedContext?: boolean;
   /** Trusted UI question tools using the structured questionnaire result schema. */
   trustedQuestionTools?: readonly string[];
+  /** Model/embedding API bases explicitly selected in trusted host configuration. */
+  trustedModelEndpoints?: readonly string[];
   reviewerConversation?: boolean;
   investigationTools?: boolean;
   /** Model id, provider/model, or "current" for the live Pi session model. */

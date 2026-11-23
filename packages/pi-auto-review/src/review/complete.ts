@@ -86,11 +86,13 @@ export async function complete(
     reviewerContext,
     config.maxReviewerInputTokens,
     config.reviewerConversation,
+    config.trustedModelEndpoints,
   );
   const sharedContext = sharedReviewContext(
     request,
     transcript,
     reviewerContext,
+    config.trustedModelEndpoints,
   );
   const preflight = reviewPreflight(
     request,

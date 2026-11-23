@@ -17,6 +17,7 @@ export const DEFAULT_CONFIG: Config = {
   interactionMode: "automatic",
   retainedContext: true,
   trustedQuestionTools: Object.freeze([]),
+  trustedModelEndpoints: Object.freeze([]),
   reviewerConversation: true,
   investigationTools: false,
   model: "codex-auto-review",
@@ -45,6 +46,7 @@ export function validateConfig(value: unknown, source: string): Config {
     "interactionMode",
     "retainedContext",
     "trustedQuestionTools",
+    "trustedModelEndpoints",
     "reviewerConversation",
     "investigationTools",
     "model",
@@ -69,6 +71,16 @@ export function validateConfig(value: unknown, source: string): Config {
     );
   }
   const config = { ...DEFAULT_CONFIG, ...raw };
+  if (!Array.isArray(config.trustedModelEndpoints)) throw new Error("trustedModelEndpoints must list HTTP(S) API bases");
+  config.trustedModelEndpoints = Object.freeze([...new Set(config.trustedModelEndpoints.map(value => {
+    if (typeof value !== "string") throw new Error("trustedModelEndpoints must list HTTP(S) API bases");
+    let url: URL;
+    try { url = new URL(value); } catch { throw new Error("trustedModelEndpoints must list HTTP(S) API bases"); }
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+      throw new Error("trustedModelEndpoints must list HTTP(S) API bases without credentials, queries or fragments");
+    }
+    return url.href.replace(/\/$/, "");
+  }))]);
   if (!["automatic", "interactive"].includes(config.interactionMode!)) throw new Error("interactionMode must be automatic or interactive");
   if (typeof config.retainedContext !== "boolean") throw new Error("retainedContext must be boolean");
   for (const key of ["reviewerConversation", "investigationTools"] as const) {
