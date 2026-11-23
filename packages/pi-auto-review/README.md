@@ -510,6 +510,14 @@ TEST_MODEL_FILE=/tmp/reviewer-model.json TEST_RESULTS=/tmp/model-endpoints.json 
 
 ## Sandbox integration
 
+In managed Linux containers, Bash can use document-reading programs and scripts
+with user-granted document mounts under `/mnt/`. When command effects are unknown,
+the permission check can use the read grant only after verifying that the actual
+canonical target is on a kernel-enforced read-only mount. Known writes retain
+the write check. The container rejects attempted writes, and credential-path
+rules still apply. Writable mounts and symlinks outside a read-only mount do
+not receive this treatment.
+
 This package exposes the broker contract but does not intercept OS sandbox
 events itself. Adapters translate a concrete boundary into a `BoundaryRequest`
 and consume the exact grant before allowing it.
