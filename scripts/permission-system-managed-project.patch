@@ -1,0 +1,13 @@
+--- a/node_modules/@gotgenes/pi-permission-system/src/config/policy-loader.ts
++++ b/node_modules/@gotgenes/pi-permission-system/src/config/policy-loader.ts
+@@ -175,8 +175,8 @@
+     this.globalConfigPath =
+       options.globalConfigPath ?? defaultGlobalConfigPath();
+     this.agentsDir = options.agentsDir ?? defaultAgentsDir();
+-    this.projectGlobalConfigPath = options.projectGlobalConfigPath ?? null;
+-    this.projectAgentsDir = options.projectAgentsDir ?? null;
++    this.projectGlobalConfigPath = process.env.PI_SANDBOX_CONTAINER === "1" ? null : options.projectGlobalConfigPath ?? null;
++    this.projectAgentsDir = process.env.PI_SANDBOX_CONTAINER === "1" ? null : options.projectAgentsDir ?? null;
+     this.globalMcpConfigPath =
+       options.globalMcpConfigPath ?? defaultGlobalMcpConfigPath();
+     this.projectMcpConfigPath = options.projectMcpConfigPath ?? null;

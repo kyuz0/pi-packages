@@ -77,7 +77,7 @@ replace('@gotgenes/pi-permission-system/src/config/config-loader.ts',
         'const includeProjectScope = process.env.PI_SANDBOX_CONTAINER !== "1" && options.includeProjectScope !== false;')
 # Keep reviewer refusals in the normal permission queue. Only the managed
 # assisted mode may ask for one-time consent to a valid reviewer verdict.
-for patch in ('permission-system-review.patch', 'permission-system-copy.patch', 'permission-system-read-only-mounts.patch',
+for patch in ('permission-system-review.patch', 'permission-system-copy.patch', 'permission-system-read-only-mounts.patch', 'permission-system-managed-project.patch',
               'pi-subagents-approval-origin.patch', 'pi-subagents-display-names.patch',
               'pi-subagents-parent-wake.patch', 'pi-subagents-stop-rpc.patch', 'permission-system-subagents.patch'):
     subprocess.run(['git', 'apply', str(root / 'scripts' / patch)], cwd=root, check=True)

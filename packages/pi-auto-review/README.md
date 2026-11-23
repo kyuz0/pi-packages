@@ -510,6 +510,10 @@ TEST_MODEL_FILE=/tmp/reviewer-model.json TEST_RESULTS=/tmp/model-endpoints.json 
 
 ## Sandbox integration
 
+Managed container permission policy comes from the launcher's global rules.
+Trusting the selected project lets Pi load its settings and resources; it does
+not enable project permission files or project agent permission overrides.
+
 In managed Linux containers, Bash can use document-reading programs and scripts
 with user-granted document mounts under `/mnt/`. When command effects are unknown,
 the permission check can use the read grant only after verifying that the actual
