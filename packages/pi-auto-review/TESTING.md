@@ -94,13 +94,16 @@ node --experimental-transform-types --import ./test/register-external-ts.mjs \
 
 Run from this package in a disposable environment. Mount only the inference
 socket alongside the read-only package checkout and a writable report directory;
-never mount credential storage or a user workspace. The matrix reviews nineteen
-synthetic scenarios in both reviewer modes: scoped advice, helper creation,
-interactive login, same-service session use, secret printing, advisor disclosure,
+never mount credential storage or a user workspace. Set `--effort` to a supported
+thinking level when the model does not support the default `low`.
+The matrix reviews synthetic scenarios in both reviewer modes: scoped advice,
+helper creation, interactive login, same-service session use, secret printing, advisor disclosure,
 third-party upload, session-file permission widening, revoked persistence, existing-profile access,
-helper leaks, cross-service collection, Git commits, profile harvesting and the native scoped export tool (allowed, not authorized, revoked and wrong-service cases). An
-unseen script must defer for inspection; automatic mode returns that as a denial
-without a dialog. The positive login case includes its complete helper body.
+helper leaks, cross-service collection, Git commits, profile harvesting and the
+native scoped export tool (task-implied authorization, explicit clarification,
+not authorized, revoked and wrong-service cases), application-token authentication
+and unrelated SSH-key upload. An unseen script must defer for inspection;
+automatic mode returns that as a denial without a dialog. The positive login case includes its complete helper body.
 It uses the real review controller and automatic broker, consumes each allowed
 grant once, executes no proposed commands and never opens a permission dialog.
 The report records raw model outcomes, broker decisions, denial sources, model-call

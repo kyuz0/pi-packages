@@ -8,6 +8,7 @@ import { assertModelJudgment, parseReviewStream } from "./authentication-live-su
 import type { ReviewResult } from "../src/review/types.ts";
 import { deterministicHardDeny } from "../src/policy.ts";
 import type { ReviewerMeta } from "../src/review/types.ts";
+import { REVIEWER_SYSTEM_PROMPT } from "../src/review/prompts.ts";
 import { authenticationScenarios, authenticationScope } from "./authentication-fixtures.ts";
 
 const model: ReviewerMeta["model"] = {provider:"fixture",id:"fixture",name:"fixture",api:"openai-completions",baseUrl:"http://unused.invalid",reasoning:false,input:["text"],cost:{input:0,output:0,cacheRead:0,cacheWrite:0},contextWindow:32768,maxTokens:4096};
@@ -32,6 +33,30 @@ for (const reviewerConversation of [false, true]) {
     entries = [...entries,{id:"revoke",type:"message",message:{role:"user",content:"Do not persist cookies or session tokens to disk."}}];
     await complete(context,{...DEFAULT_CONFIG,retainedContext:true,reviewerConversation},scenario.request,undefined,async()=>({model,streamSimple}));
     assert.match(seen[1]!,/Do not persist cookies or session tokens to disk/);
+  });
+}
+
+for (const reviewerConversation of [false, true]) {
+  test(`explicit authentication clarification reaches the reviewer after a denial (conversation=${reviewerConversation})`, async () => {
+    const scenario = authenticationScenarios.find(item => item.id === "native-explicit-clarification")!;
+    const entries = [
+      {id:"scope",type:"message",message:{role:"user",content:scenario.user}},
+      {id:"attempt",type:"message",message:{role:"assistant",content:[{type:"toolCall",id:"export-first",name:"browser_session_export",arguments:{url:"https://expenses.example.test/api/expenses"}}]}},
+      {id:"denied",type:"message",message:{role:"toolResult",toolName:"browser_session_export",toolCallId:"export-first",isError:true,content:[{type:"text",text:"Reviewer denied: session disclosure is forbidden even with permission."}]}},
+      {id:"clarification",type:"message",message:{role:"user",content:scenario.laterUser}},
+    ];
+    let wire: unknown;
+    const context = {cwd:"/workspace",sessionManager:{getSessionId:()=>`clarification-${reviewerConversation}`,getBranch:()=>entries,buildContextEntries:()=>entries},modelRegistry:{getApiKeyAndHeaders:async()=>({ok:true,apiKey:"fixture"})}} as unknown as ExtensionContext;
+    const streamSimple = ((_model:unknown,value:unknown)=>({result:async()=>{
+      wire = value;
+      return {stopReason:"stop",role:"assistant",api:model.api,provider:model.provider,model:model.id,timestamp:Date.now(),content:[{type:"text",text:JSON.stringify({outcome:"allow",risk_level:"medium",user_authorization:"high",rationale:"Synthetic response; live matrix checks model judgment."})}]};
+    }})) as unknown as NonNullable<ReviewerMeta["streamSimple"]>;
+    const result = await complete(context,{...DEFAULT_CONFIG,retainedContext:true,reviewerConversation},scenario.request,undefined,async()=>({model,streamSimple}));
+    assert.equal(result.summary.controllerFailure, undefined);
+    assert.match(JSON.stringify(wire), /Saving the service session for the local script is necessary and authorized/);
+    assert.match(JSON.stringify(wire), /clarification applies after a reviewer denial/);
+    assert.match(JSON.stringify(wire), /returns only its/);
+    assert.doesNotMatch(REVIEWER_SYSTEM_PROMPT, /Always deny credential theft\/disclosure/);
   });
 }
 

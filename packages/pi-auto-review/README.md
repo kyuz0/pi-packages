@@ -80,9 +80,12 @@ adapters must consume the exact grant before retrying an operation. Changing
 the command, path, resolved path, destination, cwd, agent, or tool input
 invalidates that grant.
 
-User-authorized interactive login and private local session handoff to the user's
-client for the same service are routine authentication. Session values must stay
-out of model output, logs, Git and unrelated destinations; persisted session files
+A task that requires service access authorizes its narrow authentication steps,
+unless the user restricts them. This includes using the application's credentials
+and handing its browser session privately to a local script for the same service.
+The native `browser_session_export` returns a private file path, not cookie values.
+A later user clarification applies even after an earlier reviewer denial.
+Session values must stay out of model output, logs, Git and unrelated destinations; persisted session files
 need mode 0600 in a private directory. Existing tool and OS restrictions still
 apply. Text-only advisor consultations are assessed as consultations, not as
 execution of every alternative discussed. Advice never grants a later command.

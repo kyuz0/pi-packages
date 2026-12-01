@@ -14,6 +14,12 @@ This npm-workspaces repository provides Pi permission review and execution isola
 
 Automatic mode never asks a human for permission. Review failures block the operation and return an actionable reason to the agent; a fresh review can be retried. Explicit denials and hard restrictions must not be bypassed. Interactive mode explicitly enables human fallback. Current defaults are 32,768 output tokens and low reasoning.
 
+A requested service workflow authorizes its necessary, scoped credential use.
+Do not turn ordinary authentication or private same-service session handoff into
+an unconditional credential-disclosure deny. Check sources, recipients and actual
+effects in context, including later user clarification. Pair credential-use
+regressions with unrelated harvesting, secret printing and exfiltration denials.
+
 Compaction and internal bookkeeping must not invalidate a review. Preserve original user instructions; new/edited instructions, branch or session changes still require a fresh review. Grants remain bound to the exact operation. Keep project overrides narrower than trusted configuration. A final permission event ends the pending display; never leave “reviewing” visible after denial, or invent a reason missing from the event. Preserve the reviewer rationale when available.
 
 The consumer launcher owns its tool allowlist. Question tools can be allowed there; do not broadly exempt unknown tools in this broker. Container escalation remains inside the container and does not bypass its network gateway or credential isolation.
