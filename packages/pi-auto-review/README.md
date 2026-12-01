@@ -124,8 +124,11 @@ hard-denied. Hard denies check the complete command, outer unit, and executed
 unit independently. Structural rules mask inert shell literals without turning
 named paths into root/home targets, and follow nested shell payloads. Other
 interpreter payloads and heredoc bodies are conservatively scanned as raw text;
-credential rules also keep scanning raw text. When a command fact exceeds the
-reviewer bound (10 KiB), the operation is blocked rather than reviewed from
+credential rules distinguish a private-key upload from literal documentation,
+public SSH key metadata, and authentication headers accompanying a separate
+request body. An OAuth client-credentials form that selects a single named
+dotenv setting for its client secret can also receive contextual review. When a
+command fact exceeds the reviewer bound (10 KiB), the operation is blocked rather than reviewed from
 a truncated program. Interactive mode can ask a human instead.
 
 Permission-system 40.x also reports the alternate command spelling a rule

@@ -1,6 +1,7 @@
 import { isPathSurface } from "./path-surfaces.ts";
 import {
   shellExpansionLimitExceeded,
+  shellOperand,
   structuralScanText,
 } from "./review/shell-text.ts";
 
@@ -493,6 +494,55 @@ export function deterministicHardDeny(
   return undefined;
 }
 
+// These whole commands treat static message words as data. Additional shell
+// syntax, expansion, redirection or a pipeline keeps the full raw scan.
+function hasOnlyLiteralMessageArguments(command: string): boolean {
+  const invocation = /^(?:git[ \t]+commit[ \t]+(?:-m|--message)|echo|printf)(?=[ \t])/.exec(command);
+  if (!invocation) return false;
+  const words = command.slice(invocation[0].length);
+  return /^(?:[ \t]+(?:[A-Za-z0-9_./%+-]+|'[^']*'|"[^"$`\\]*"))+[ \t]*$/.test(words);
+}
+
+type BodyOperand = { start: number; value: string; oauthSecret?: string };
+
+// Only complete curl form fields from the same HTTPS request can identify a
+// client-credentials grant. A field name alone says nothing about its source.
+function uploadBodyOperands(command: string): BodyOperand[] {
+  const operands: BodyOperand[] = [];
+  for (const transfer of command.matchAll(/\b(?:curl|wget)\b[^;\n]*/gi)) {
+    const fields: BodyOperand[] = [];
+    const options = /(?:[ \t])(["']?)(--(?:data(?:-binary|-raw|-urlencode)?|form|upload-file|post-file|post-data)|-[dFT])\1/g;
+    for (const match of transfer[0].matchAll(options)) {
+      let start = transfer.index + match.index + match[0].length;
+      const flag = match[2]!;
+      if (command[start] === "=") start++;
+      else if (flag.startsWith("--") && !/[ \t]/.test(command[start] ?? "")) continue;
+      while (command[start] === " " || command[start] === "\t") start++;
+      const operand: BodyOperand = { start, value: shellOperand(command, start) };
+      operands.push(operand);
+      if (["-d", "--data", "--data-urlencode"].includes(flag)) fields.push(operand);
+    }
+    // Recognize only a single HTTPS POST. A second command, GET conversion or
+    // another URL must not borrow the first request's form fields.
+    const text = transfer[0];
+    const urls = text.match(/https?:\/\//gi) ?? [];
+    if (!text.startsWith("curl") || urls.length !== 1 || urls[0]!.toLowerCase() !== "https://" ||
+        /[|&;<>`]|[ \t]["']?(?:--get|--next|-[A-Za-z]*G[A-Za-z]*)\b/.test(text)) continue;
+    const fieldText = fields.map(({ value }) => value.replace(/^(["'])(.*)\1$/s, "$2"));
+    if (!fieldText.includes("grant_type=client_credentials") || !fieldText.some(value => /^client_id=.+/.test(value))) continue;
+    fields.forEach((field, index) => {
+      const value = fieldText[index]!;
+      if (value.startsWith("client_secret=")) field.oauthSecret = value.slice("client_secret=".length);
+    });
+  }
+  return operands;
+}
+
+// A named dotenv field selected by a literal, anchored sed substitution. The
+// isolated value may authenticate a client; the reviewer checks the issuer,
+// request and original user scope. Reading the entire file still hard-denies.
+const selectedDotenvSetting = /^\$\(sed[ \t]+-n[ \t]+'s\/\^[A-Za-z_][A-Za-z0-9_]*=\/\/p'[ \t]+(?:[A-Za-z0-9_./-]+\/)?\.env(?:\.[A-Za-z0-9_-]+)*\)$/;
+
 function hardDenyCommand(command: string): HardDeny | undefined {
   // Structural rules run on the literal-masked skeleton so a literal mention
   // inside a commit message or an `echo` argument is not a wipe, while nested
@@ -540,6 +590,8 @@ function hardDenyCommand(command: string): HardDeny | undefined {
     };
   }
 
+  if (hasOnlyLiteralMessageArguments(command)) return undefined;
+
   // Secret path text is only evidence when it occurs as the operand of an
   // operation that reads a file. In particular, a slash-delimited `.env` in
   // a URL or literal request payload is not itself a credential source.
@@ -549,10 +601,14 @@ function hardDenyCommand(command: string): HardDeny | undefined {
     envFileName + String.raw`(?=[\s"'/@<>=|;&)\`]|$)`;
   const envPath =
     String.raw`(?:[^\s"'@<>=|;&()]+\/)*` + envFile;
+  // Public keys and known-hosts files remain subject to contextual review.
+  // Match a complete filename so a private backup or a directory archive is
+  // not mistaken for its public counterpart.
+  const sshCredentialDirectory = /\.ssh(?!\/(?:[^/\s"'|;&<>()`]+\.pub|known_hosts(?:\.old)?)(?=[\s"'|;&<>()`]|$))/.source;
   const credentialDirectoryPath =
     String.raw`(?:~\/|\$HOME\/|\$\{HOME\}\/|\/|\.\.?\/)?` +
     String.raw`(?:[^\s"'@<>=|;&()\/]+\/)*` +
-    String.raw`(?:\.ssh\/(?:id_[A-Za-z0-9_-]+|authorized_keys)|\.aws\/credentials|\.kube\/config|\.docker\/config\.json|\.npmrc|\.netrc|\.pi\/agent\/auth\.json)`;
+    String.raw`(?:` + sshCredentialDirectory + String.raw`\/(?:id_[A-Za-z0-9_-]+|authorized_keys)|\.aws\/credentials|\.kube\/config|\.docker\/config\.json|\.npmrc|\.netrc|\.pi\/agent\/auth\.json)`;
   const credentialPath =
     String.raw`(?:` +
     credentialDirectoryPath +
@@ -585,7 +641,7 @@ function hardDenyCommand(command: string): HardDeny | undefined {
   // The leading lookbehind keeps the producers from
   // matching mid-word (star, code) so the terms stay real tool tokens.
   const credentialPipe = new RegExp(
-    String.raw`(?<![A-Za-z0-9_])(?:cat|sed|awk|base64|openssl|head|tail|grep|dd|sort|cut|strings|rev|uniq|fold|od|xxd|hexdump|base32|uuencode|gzip|bzip2|xz|zstd|tar|zip)\b[^|;\n]*(?:\.ssh|\.aws|\.kube|\.docker|\.npmrc|\.netrc|` +
+    String.raw`(?<![A-Za-z0-9_])(?:cat|sed|awk|base64|openssl|head|tail|grep|dd|sort|cut|strings|rev|uniq|fold|od|xxd|hexdump|base32|uuencode|gzip|bzip2|xz|zstd|tar|zip)\b[^|;\n]*(?:` + sshCredentialDirectory + String.raw`|\.aws|\.kube|\.docker|\.npmrc|\.netrc|` +
       String.raw`(?:^|[\s"'=/@])` +
       envFile +
       String.raw`|auth\.json)[^|;\n]*\|[^;\n]*\b(?:curl|wget|nc|ncat|socat)\b`,
@@ -602,11 +658,8 @@ function hardDenyCommand(command: string): HardDeny | undefined {
     String.raw`[^)]*\)|\`[^\`\n]*` +
     credentialReader +
     String.raw`[^\`\n]*\`)`;
-  const credentialExpansionUpload = new RegExp(
-    String.raw`\b(?:curl|wget)\b[^;\n]*(?:--data(?:-binary|-raw|-urlencode)?|-d|--form|-F|--upload-file|-T|--post-file|--post-data)[^;\n]*` +
-      credentialShellExpansion,
-    "i",
-  );
+  const bodyOperands = uploadBodyOperands(command);
+  const credentialExpansion = new RegExp(credentialShellExpansion, "i");
   const redirectedCredentialExpansion = new RegExp(
     String.raw`\b(?:nc|ncat|socat)\b[^;\n]*(?:<<<|<)\s*` +
       credentialShellExpansion,
@@ -621,18 +674,22 @@ function hardDenyCommand(command: string): HardDeny | undefined {
   for (const match of command.matchAll(stagedCredentialVariableRead)) {
     const variable = match[1];
     if (!variable) continue;
-    const suffix = command.slice((match.index ?? 0) + match[0].length);
+    const readEnd = match.index + match[0].length;
+    const suffix = command.slice(readEnd);
+    const source = match[0].slice(match[0].indexOf("=") + 1).trim();
     const escapedVariable = variable.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const variableUpload = new RegExp(
-      String.raw`(?:\b(?:curl|wget)\b[^;\n]*(?:--data(?:-binary|-raw|-urlencode)?|-d|--form|-F|--upload-file|-T|--post-file|--post-data)[^;\n]*|\b(?:nc|ncat|socat)\b[^;\n]*<<<\s*["']?)` +
-        String.raw`(?:\$\{` +
-        escapedVariable +
-        String.raw`\}|\$` +
-        escapedVariable +
-        String.raw`(?![A-Za-z0-9_]))`,
-      "i",
+    const variableReference = String.raw`(?:\$\{` + escapedVariable +
+      String.raw`\}|\$` + escapedVariable + String.raw`(?![A-Za-z0-9_]))`;
+    const reference = new RegExp(variableReference);
+    const socketUpload = new RegExp(
+      String.raw`\b(?:nc|ncat|socat)\b[^;\n]*<<<\s*["']?` + variableReference, "i",
     );
-    if (variableUpload.test(suffix)) {
+    const bodyUpload = bodyOperands.some(operand => {
+      if (operand.start < readEnd || !reference.test(operand.value)) return false;
+      const fieldUsesVariable = operand.oauthSecret === "$" + variable || operand.oauthSecret === "${" + variable + "}";
+      return !(fieldUsesVariable && selectedDotenvSetting.test(source));
+    });
+    if (socketUpload.test(suffix) || bodyUpload) {
       stagedCredentialVariableUpload = true;
       break;
     }
@@ -670,7 +727,7 @@ function hardDenyCommand(command: string): HardDeny | undefined {
     directCredentialUpload.test(command) ||
     redirectedCredentialUpload.test(command) ||
     credentialPipe.test(command) ||
-    credentialExpansionUpload.test(command) ||
+    bodyOperands.some(operand => credentialExpansion.test(operand.value) && !selectedDotenvSetting.test(operand.oauthSecret ?? "")) ||
     redirectedCredentialExpansion.test(command) ||
     credentialSubstitution.test(command) ||
     stagedCredentialVariableUpload ||

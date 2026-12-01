@@ -3,8 +3,35 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm, mkdir, chmod, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { registerHooks } from 'node:module';
 import { createHmac } from 'node:crypto';
 import { bootStamp, viewerLink, endpoint, desktopSocket } from '../src/browser/viewer.mjs';
+
+test('browser handoff guidance keeps the viewer URL in chat and the action in the question form', async () => {
+  const extension = new URL('../src/browser/extension.mjs', import.meta.url).href;
+  const stubs = new Map([
+    ['betterwright/pi-extension', 'export const createPiExtension = () => () => {};'],
+    ['./browser.mjs', 'export class SandboxBrowser {}'],
+  ]);
+  const hook = registerHooks({ resolve(specifier, context, next) {
+    if (context.parentURL === extension && stubs.has(specifier)) {
+      return { url: 'data:text/javascript,' + encodeURIComponent(stubs.get(specifier)), shortCircuit: true };
+    }
+    return next(specifier, context);
+  } });
+  try {
+    const tools = new Map();
+    const { default: register } = await import(extension);
+    register({ registerTool: tool => tools.set(tool.name, tool) });
+    const guidance = tools.get('browser_viewer').promptGuidelines.join(' ');
+    assert.match(guidance, /share its link in a normal chat message/);
+    assert.match(guidance, /referring to the link already shared in chat/);
+    assert.match(guidance, /Keep the URL out of the question form/);
+    assert.doesNotMatch(guidance, /include the viewer link[^.]*in ask_user_question/i);
+  } finally {
+    hook.deregister();
+  }
+});
 
 test('viewer links are session-specific and reject stale container descriptors', async () => {
   const root = await mkdtemp(tmpdir() + '/pi-viewer-');

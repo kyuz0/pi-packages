@@ -263,6 +263,42 @@ export function stripQuotedLiterals(text: string, preserveAtoms = false): string
   return result;
 }
 
+/** Return one shell operand, retaining quoted spaces and command substitutions. */
+export function shellOperand(text: string, start: number): string {
+  const closers: string[] = [];
+  let end = start;
+  for (; end < text.length; end++) {
+    const ch = text[end]!;
+    const closing = closers.at(-1);
+    if (ch === "\\" && closing !== "'") {
+      end++;
+    } else if (ch === closing) {
+      closers.pop();
+    } else if (closing === "'") {
+      continue;
+    } else if (ch === "$" && (text[end + 1] === "(" || text[end + 1] === "{")) {
+      closers.push(text[++end] === "(" ? ")" : "}");
+    } else if (ch === "`") {
+      closers.push("`");
+    } else if (closing === '"') {
+      continue;
+    } else if (ch === "'" || ch === '"') {
+      closers.push(ch);
+    } else if ((ch === "<" || ch === ">") && text[end + 1] === "(") {
+      closers.push(")");
+      end++;
+    } else if (closing === ")" && ch === "(") {
+      closers.push(")");
+    } else if (closing && ch === "<" && text[end + 1] === "<") {
+      // Do not guess a delimiter inside a nested script.
+      return text.slice(start);
+    } else if (!closing && /[\s;&|()<>]/.test(ch)) {
+      break;
+    }
+  }
+  return text.slice(start, end);
+}
+
 type ShellToken = {
   value: string;
   start: number;

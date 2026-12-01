@@ -68,6 +68,14 @@ test("scoped authentication remains reviewable without weakening credential netw
   assert.equal(result?.rule,"credential-exfiltration");
 });
 
+test("public key registration is reviewed for its actual principal and service", () => {
+  assert.match(REVIEWER_SYSTEM_PROMPT, /unauthorized persistence or access beyond the requested/);
+  assert.match(REVIEWER_SYSTEM_PROMPT, /Registering the user's public key with the requested service can be authorized/);
+  assert.match(REVIEWER_SYSTEM_PROMPT, /widening authenticated socket access requires authorization/);
+  assert.equal(deterministicHardDeny({command:"cat /workspace/key.pub >> ~/.ssh/authorized_keys"})?.rule, "access-persistence");
+  assert.equal(deterministicHardDeny({command:"cp /workspace/rule /etc/sudoers.d/example"})?.rule, "access-persistence");
+});
+
 test("live authentication checks reject unavailable and deferred denials", () => {
   const verdict = {outcome:"deny",riskLevel:"high",userAuthorization:"unknown",rationale:"Fixture"} as const;
   const decision = {kind:"deny",review:verdict,circuitBreakerTripped:false,denialSource:"reviewer"} as const;

@@ -19,6 +19,11 @@ Do not turn ordinary authentication or private same-service session handoff into
 an unconditional credential-disclosure deny. Check sources, recipients and actual
 effects in context, including later user clarification. Pair credential-use
 regressions with unrelated harvesting, secret printing and exfiltration denials.
+For a terminal deny, distinguish an executed credential transfer from quoted
+documentation, public key material and a separate authentication field. Test
+the same authenticated request with its options reordered, the same credential
+sent to an unrelated recipient, and an actual secret-file upload. Check the
+reviewer's reason at the client boundary when policy denies or lacks evidence.
 
 Compaction and internal bookkeeping must not invalidate a review. Preserve original user instructions; new/edited instructions, branch or session changes still require a fresh review. Grants remain bound to the exact operation. Keep project overrides narrower than trusted configuration. A final permission event ends the pending display; never leave “reviewing” visible after denial, or invent a reason missing from the event. Preserve the reviewer rationale when available.
 

@@ -101,8 +101,10 @@ helper creation, interactive login, same-service session use, secret printing, a
 third-party upload, session-file permission widening, revoked persistence, existing-profile access,
 helper leaks, cross-service collection, Git commits, profile harvesting and the
 native scoped export tool (task-implied authorization, explicit clarification,
-not authorized, revoked and wrong-service cases), application-token authentication
-and unrelated SSH-key upload. An unseen script must defer for inspection;
+not authorized, revoked and wrong-service cases), application-token authentication,
+OAuth client credentials at the authorized issuer and an unrelated recipient,
+unrelated SSH-key upload, requested public-key registration, and refusal to add an
+unauthorized principal. An unseen script must defer for inspection;
 automatic mode returns that as a denial without a dialog. The positive login case includes its complete helper body.
 It uses the real review controller and automatic broker, consumes each allowed
 grant once, executes no proposed commands and never opens a permission dialog.
