@@ -29,6 +29,13 @@ Compaction and internal bookkeeping must not invalidate a review. Preserve origi
 
 The consumer launcher owns its tool allowlist. Question tools can be allowed there; do not broadly exempt unknown tools in this broker. Container escalation remains inside the container and does not bypass its network gateway or credential isolation.
 
+Recursive content tools must enforce the same protected-file boundary as direct
+reads. Checking only a search's starting directory does not protect its descendants.
+Test Bash and native searches, context lines, hidden/deep folders, read-only data,
+symlink aliases, permitted templates and protection disabled. Keep file protection
+independent from whether Bash isolation is selected. Preserve the SDK's tool
+activation and formatting; never fall back to unprotected search after failure.
+
 ## Tests and updates
 
 Tested production changes must land on `main` here before Factory is published

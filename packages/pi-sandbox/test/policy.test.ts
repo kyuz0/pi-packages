@@ -210,3 +210,25 @@ test("credential-file protection can be disabled without unprotecting sandbox co
   }
   assert(policy.filesystem.denyWrite.includes(join(homedir(), ".pi/agent/extensions")));
 });
+
+test("credential read masks cover explicit read-only data roots without changing write grants", () => {
+  const cwd = "/workspace/app", data = "/mnt/reference";
+  const policy = createDefaultPolicy(cwd, {additionalWriteRoots:["/workspace","/tmp"], credentialRoots:["/workspace",data]});
+  for (const root of [cwd,"/workspace",data]) {
+    for (const pattern of ["**/*.env","**/*.env.*","**/*.pem","**/*.key"]) {
+      assert(policy.filesystem.denyRead.includes(join(root,pattern)));
+    }
+    assert(policy.filesystem.allowRead.includes(join(root,"**/*.env.example")));
+  }
+  assert(!policy.filesystem.allowWrite.includes(data));
+  assert(!policy.filesystem.denyRead.includes("/tmp/**/*.env"));
+  const off = createDefaultPolicy(cwd,{credentialRoots:[data],protectCommonCredentialFiles:false});
+  assert(!off.filesystem.denyRead.some(path=>path.includes("*.env")));
+  assert(!off.filesystem.allowRead.some(path=>path.includes("*.env.example")));
+});
+
+test("unconfigured installations retain their existing shell-only read policy",()=>{
+  const policy=createDefaultPolicy("/workspace");
+  assert(!policy.filesystem.denyRead.some(path=>path.includes("*.env")));
+  assert(!policy.filesystem.allowRead.some(path=>path.includes("*.env.example")));
+});

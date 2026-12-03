@@ -28,6 +28,7 @@ import {
   type SandboxCommandOptions,
 } from "./runner.ts";
 import { createDefaultPolicy } from "./policy.ts";
+import { registerProtectedGrep } from "./grep.ts";
 import type {
   ProcessBackedSubagentManager,
   ProcessBackedSubagentSession,
@@ -137,6 +138,7 @@ function sandboxOperations(
   additionalAllowRead: readonly string[],
   additionalWriteRoots: readonly string[],
   protectCommonCredentialFiles: boolean,
+  credentialRoots: readonly string[] | undefined,
   network: NetworkConfig,
   hostIPC: HostIPCConfig,
   sandbox?: PiSandboxExtensionOptions["sandbox"],
@@ -192,7 +194,7 @@ function sandboxOperations(
             onData: options.onData,
             onStderr,
             shellPath,
-            policy: createDefaultPolicy(cwd, { additionalAllowRead, additionalWriteRoots, protectCommonCredentialFiles, network }),
+            policy: createDefaultPolicy(cwd, { additionalAllowRead, additionalWriteRoots, protectCommonCredentialFiles, credentialRoots, network }),
             review: async (trap) => {
               const result = await approveSandboxTrap(trap, approvalContext);
               if (result.action === "deny" && result.reason) {
@@ -252,6 +254,7 @@ async function performRegistration(
   const additionalAllowRead = config.filesystem.additionalAllowRead;
   const additionalWriteRoots = config.filesystem.additionalWriteRoots;
   const protectCommonCredentialFiles = config.filesystem.protectCommonCredentialFiles;
+  const credentialRoots = config.filesystem.credentialRoots;
   const network = config.network;
   const currentNetwork = (cwd: string) => {
     const fresh = loadPiSandboxConfig({cwd}).network;
@@ -269,6 +272,7 @@ async function performRegistration(
       : undefined;
   let capabilityCeiling: CapabilityCeilingHandle | undefined;
   let validatedNativeAgents: string[] = [];
+  await registerProtectedGrep(pi, options.sandbox, cwd);
   const localBash = createBashToolDefinition(cwd);
 
   pi.registerTool({
@@ -283,6 +287,7 @@ async function performRegistration(
           additionalAllowRead,
           additionalWriteRoots,
           protectCommonCredentialFiles,
+          credentialRoots,
           currentNetwork(ctx.cwd),
           hostIPC,
           options.sandbox,
@@ -372,7 +377,7 @@ async function performRegistration(
           cwd: ctx.cwd,
           model: params.model,
           tools: pi.getActiveTools().filter((name) => name !== "subagent"),
-          policy: createDefaultPolicy(ctx.cwd, { additionalAllowRead, additionalWriteRoots, protectCommonCredentialFiles, network }),
+          policy: createDefaultPolicy(ctx.cwd, { additionalAllowRead, additionalWriteRoots, protectCommonCredentialFiles, credentialRoots, network }),
           sandbox: options.sandbox,
           review: async (trap: Parameters<typeof approveSandboxTrap>[0]) =>
             (await approveSandboxTrap(trap, approvalContext)).action,
@@ -540,6 +545,7 @@ async function performRegistration(
       additionalAllowRead,
       additionalWriteRoots,
       protectCommonCredentialFiles,
+      credentialRoots,
       currentNetwork(ctx.cwd),
       hostIPC,
       options.sandbox,

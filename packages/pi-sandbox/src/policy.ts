@@ -126,6 +126,7 @@ export type SandboxPolicy = {
 export type CreateDefaultPolicyOptions = {
   additionalAllowRead?: readonly string[];
   additionalWriteRoots?: readonly string[];
+  credentialRoots?: readonly string[];
   protectCommonCredentialFiles?: boolean;
   network?: NetworkConfig;
 };
@@ -236,7 +237,16 @@ export function createDefaultPolicy(
   const writeRoots = [...new Set([workspace, ...(options.additionalWriteRoots ?? []).map(p => resolve(p))])];
   const home = resolve(homedir());
   const runtimePaths = runtimeFilesystemPaths();
-  const denyRead = home === parse(home).root ? [] : [home];
+  const credentialRoots = options.credentialRoots === undefined ? [] :
+    [...new Set([workspace, ...options.credentialRoots.map(p => resolve(p))])];
+  // SRT expands read globs recursively on Linux and applies them natively on
+  // macOS. A parent read grant does not restore a denied child. Match the same
+  // credential names as the permission-system path gate, including nested data.
+  const protectedReads = options.protectCommonCredentialFiles === false ? [] :
+    credentialRoots.flatMap(root => ["**/*.env", "**/*.env.*", "**/*.pem", "**/*.key"].map(pattern => join(root, pattern)));
+  const templates = options.protectCommonCredentialFiles === false ? [] :
+    credentialRoots.map(root => join(root, "**/*.env.example"));
+  const denyRead = [...(home === parse(home).root ? [] : [home]), ...protectedReads];
   const packageRelative = relative(workspace, PACKAGE_ROOT);
   const packageIsInWorkspace =
     packageRelative === "" ||
@@ -252,6 +262,7 @@ export function createDefaultPolicy(
         join(home, ".config", "git", "config"),
         "/dev/null",
         ...(options.additionalAllowRead ?? []),
+        ...templates,
       ],
       allowWrite: [...writeRoots, "/dev/null"],
       denyWrite: [

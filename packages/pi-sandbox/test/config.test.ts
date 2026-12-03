@@ -553,3 +553,14 @@ test("credential-file protection defaults on and can only be tightened by projec
     true,
   );
 });
+
+test("credential roots are normalized trusted workspace or data paths that projects cannot supply", () => {
+  const trusted = parsePiSandboxConfig({filesystem:{credentialRoots:["/workspace","/mnt/reference/","/mnt/reference"]}});
+  assert.deepEqual(trusted.filesystem.credentialRoots,["/workspace","/mnt/reference"]);
+  const merged = mergePiSandboxConfigs(trusted,{filesystem:{credentialRoots:["/mnt/more"]}});
+  assert.deepEqual(merged.filesystem.credentialRoots,["/workspace","/mnt/reference"]);
+  assert.equal(mergePiSandboxConfigs(parsePiSandboxConfig({}),{filesystem:{credentialRoots:["/mnt/more"]}}).filesystem.credentialRoots, undefined);
+  for (const roots of [null,"/mnt",["relative"],[""],[42],["/"],["/workspace/.."]]) {
+    assert.throws(()=>parsePiSandboxConfig({filesystem:{credentialRoots:roots}}),/credentialRoots must be an array of absolute workspace or data paths/);
+  }
+});

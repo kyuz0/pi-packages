@@ -12,7 +12,7 @@ export default function childPolicy(pi: ExtensionAPI) {
     automatic ? '/opt/pi-security/packages/pi-auto-review/src/index.ts' : '/opt/pi-security/packages/pi-auto-review/src/container-approval-mode.ts',
     '/opt/pi-security/node_modules/@gotgenes/pi-permission-system/src/index.ts',
     ...(inner && selected.approval !== 'off' ? ['/opt/pi-security/packages/pi-reviewed-escalation/index.ts'] : []),
-    ...(inner ? ['/opt/pi-security/packages/pi-sandbox/src/index.ts'] : []),
+    inner ? '/opt/pi-security/packages/pi-sandbox/src/index.ts' : '/opt/pi-security/packages/pi-sandbox/src/grep.ts',
     ...(selected.compaction_recall !== 'off' ? ['/opt/pi-compaction-recall/node_modules/pi-compaction-recall/src/index.ts'] : []),
     ...(selected.web_access?.enabled ? ['/opt/pi-web-access/extension.mjs'] : []),
     ...(selected.browser ? ['/opt/betterwright/extension.mjs'] : []),

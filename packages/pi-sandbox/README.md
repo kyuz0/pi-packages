@@ -3,6 +3,7 @@
 `pi-sandbox` is a Linux and macOS process sandbox for Pi backed by Anthropic's
 `@anthropic-ai/sandbox-runtime`. It protects main-agent Bash commands and can
 also run complete process-backed subagent trees inside independent sandboxes.
+Managed launchers can also protect native Pi content searches.
 
 ## Contents
 
@@ -49,6 +50,19 @@ also run complete process-backed subagent trees inside independent sandboxes.
   `.env.example` stay writable. On macOS, additional globs also block nested
   creates; Linux Sandbox Runtime only enforces literal paths, so nested creates
   of new secret files remain a residual risk outside the scanned set.
+- With `filesystem.credentialRoots` configured and
+  `filesystem.protectCommonCredentialFiles` enabled, recursive Bash and
+  native grep searches cannot read `*.env`, `*.env.*`, `*.pem` or `*.key`
+  beneath the workspace and configured credential roots. `*.env.example`
+  remains readable. Linux resolves these patterns when each command starts.
+  The trusted `filesystem.credentialRoots` setting includes read-only data folders without granting
+  write access. Omitting it retains the existing shell-only policy and native
+  grep registration.
+  Disabling `protectCommonCredentialFiles` restores ordinary credential-file access.
+- Native grep keeps Pi's parameters, formatting and activation defaults. It runs
+  inside the filesystem boundary, including context-line reads. Launchers that
+  disable Bash isolation can load `src/grep.ts` instead of `src/index.ts` to retain
+  file protection without replacing Bash. Track both paths when changing modes.
 - Optional host IPC execution is disabled by default. When enabled, every
   complete host command still requires a one-shot `pi-auto-review` or human
   approval and runs outside the OS sandbox.

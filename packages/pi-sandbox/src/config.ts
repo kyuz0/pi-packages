@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, parse, resolve } from "node:path";
 import { NetworkConfigSchema } from "@anthropic-ai/sandbox-runtime";
 
 export const SUBAGENT_PROVIDERS = [
@@ -36,6 +36,8 @@ export type PiSandboxConfig = {
   filesystem: {
     additionalAllowRead: readonly string[];
     additionalWriteRoots: readonly string[];
+    /** Workspace/data roots whose common credentials are protected, including read-only mounts. */
+    credentialRoots?: readonly string[];
     protectCommonCredentialFiles: boolean;
   };
   network: NetworkConfig & { readonly strictAllowlist: boolean };
@@ -147,6 +149,7 @@ export type PartialPiSandboxConfig = {
   filesystem?: {
     additionalAllowRead?: readonly string[];
     additionalWriteRoots?: readonly string[];
+    credentialRoots?: readonly string[];
     protectCommonCredentialFiles?: boolean;
   };
   network?: Partial<NetworkConfig>;
@@ -238,7 +241,7 @@ export function parsePiSandboxConfigRaw(value: unknown): PartialPiSandboxConfig 
     }
     rejectUnknownKeys(
       value.filesystem,
-      ["additionalAllowRead", "additionalWriteRoots", "protectCommonCredentialFiles"],
+      ["additionalAllowRead", "additionalWriteRoots", "credentialRoots", "protectCommonCredentialFiles"],
       "filesystem",
     );
     const additionalAllowRead = value.filesystem.additionalAllowRead;
@@ -268,6 +271,13 @@ export function parsePiSandboxConfigRaw(value: unknown): PartialPiSandboxConfig 
         throw new Error("invalid pi-sandbox configuration: filesystem.additionalWriteRoots must be an array of absolute paths");
       }
       parsedFilesystem.additionalWriteRoots = [...new Set(roots)];
+    }
+    const credentialRoots = value.filesystem.credentialRoots;
+    if (credentialRoots !== undefined) {
+      if (!Array.isArray(credentialRoots) || credentialRoots.some(path => typeof path !== "string" || !isAbsolute(path) || path.trim() === "" || resolve(path) === parse(resolve(path)).root)) {
+        throw new Error("invalid pi-sandbox configuration: filesystem.credentialRoots must be an array of absolute workspace or data paths, excluding the filesystem root");
+      }
+      parsedFilesystem.credentialRoots = [...new Set(credentialRoots.map(path => resolve(path)))];
     }
     const protectCommonCredentialFiles = value.filesystem.protectCommonCredentialFiles;
     if (protectCommonCredentialFiles !== undefined) {
@@ -443,6 +453,7 @@ function resolvePiSandboxConfig(raw: PartialPiSandboxConfig): PiSandboxConfig {
     },
     filesystem: {
       additionalWriteRoots: [...(raw.filesystem?.additionalWriteRoots ?? [])],
+      ...(raw.filesystem?.credentialRoots === undefined ? {} : {credentialRoots: [...raw.filesystem.credentialRoots]}),
       protectCommonCredentialFiles:
         raw.filesystem?.protectCommonCredentialFiles ??
         DEFAULT_PI_SANDBOX_CONFIG.filesystem.protectCommonCredentialFiles,
@@ -577,6 +588,7 @@ export function mergePiSandboxConfigs(
     filesystem: {
       // Projects cannot widen the trusted write boundary.
       additionalWriteRoots: [...trusted.filesystem.additionalWriteRoots],
+      ...(trusted.filesystem.credentialRoots === undefined ? {} : {credentialRoots: [...trusted.filesystem.credentialRoots]}),
       protectCommonCredentialFiles:
         trusted.filesystem.protectCommonCredentialFiles ||
         (project.filesystem?.protectCommonCredentialFiles ?? false),
