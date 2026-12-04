@@ -1,10 +1,10 @@
 {
   "sandbox-runtime": {
-    "url": "https://codeload.github.com/anthropics/sandbox-runtime/tar.gz/d9aac2098351ca17f3743fbaf6ecbd0051b7e00e",
-    "sha256": "3773976b4bccbfcf7209d96c9f2bf064b6ade662d7f287c5aa73937c4f395ee2"
+    "url": "https://codeload.github.com/anthropics/sandbox-runtime/tar.gz/0bbebed0aa9a8e628dc4df8bc30293550a1988eb",
+    "sha256": "d40c2b02cdf600915c762c4603bdf31f31b761b8c01a3cea84dde869f0ca7d32"
   },
   "bubblewrap": {
-    "url": "https://codeload.github.com/containers/bubblewrap/tar.gz/719a4fd474d44b26906bcf2b1b0fb6eddd8d56d0",
-    "sha256": "e55bdb06f051664ecd3297d449a8b679b7cd1c73adb292b73a81d9b03c5fc462"
+    "url": "https://codeload.github.com/containers/bubblewrap/tar.gz/362936aea0d5c6e70f7af75d2d44b5a914cb4ba2",
+    "sha256": "b14d917140deeee7c0696feb49a93699f1a4c745125d28e9dc8d8775ac7a5a45"
   }
 }

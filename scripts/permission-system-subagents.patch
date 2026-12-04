@@ -81,9 +81,25 @@
        if (existsSync(responsePath)) {
          const response = readForwardedPermissionResponse(
            this.logger,
+--- a/node_modules/@gotgenes/pi-permission-system/src/authority/ask-dialog-queue.ts
++++ b/node_modules/@gotgenes/pi-permission-system/src/authority/ask-dialog-queue.ts
+@@ -45,6 +45,13 @@
+  * between them and a released ask reads as its terminal entry.
+  */
+ export class AskDialogQueue implements AskDialogAdmission, AskDialogRelease {
++  /** Admit managed boundary confirmations alongside this node's native asks. */
++  exposeManagedAdmission(service: object): void {
++    Object.defineProperty(service, Symbol.for("pi-auto-review:admit-managed-dialog"), {
++      value: (present: () => Promise<boolean>) => this.run(present, () => false),
++    });
++  }
++
+   /** Settles once every ask admitted so far has been presented or released. */
+   private tail: Promise<void> = Promise.resolve();
+   /**
 --- a/node_modules/@gotgenes/pi-permission-system/src/authority/authorizer.ts
 +++ b/node_modules/@gotgenes/pi-permission-system/src/authority/authorizer.ts
-@@ -160,6 +160,14 @@
+@@ -167,6 +167,14 @@
    ctx: ExtensionContext,
    deps: AuthorizerSelectionDeps,
  ): SelectedAuthority {
@@ -98,11 +114,21 @@
    if (ctx.hasUI) {
      const relayTarget = resolveLiveRelayTarget(ctx, deps);
      if (relayTarget === null) {
+--- a/node_modules/@gotgenes/pi-permission-system/src/authority/forwarded-request-schema.ts
++++ b/node_modules/@gotgenes/pi-permission-system/src/authority/forwarded-request-schema.ts
+@@ -82,6 +82,7 @@
+       .refine(isFilenameSafeRequestId, "not a filename-safe request id"),
+     createdAt: z.number(),
+     requesterSessionId: z.string(),
++    nativeApprovalGeneration: z.string().optional().catch(undefined),
+     targetSessionId: z.string(),
+     requesterAgentName: z.string(),
+     // An older child's `message` is deliberately not read: a skewed ask
 --- a/node_modules/@gotgenes/pi-permission-system/src/authority/forwarded-request-server.ts
 +++ b/node_modules/@gotgenes/pi-permission-system/src/authority/forwarded-request-server.ts
 @@ -1,3 +1,4 @@
 +import { existsSync } from "node:fs";
- import { join } from "node:path";
+ import { basename, join } from "node:path";
  import type { DecisionBroadcaster } from "#src/logging/decision-reporter";
  import type { DebugReviewLogger } from "#src/logging/session-logger";
 @@ -33,6 +34,7 @@
@@ -113,7 +139,7 @@
  } from "./permission-forwarding";
  import type { PromptPermissionDetails } from "./permission-prompter";
  import type { SubagentSessionRegistry } from "./subagent-registry";
-@@ -111,9 +113,10 @@
+@@ -112,9 +114,10 @@
   */
  function buildForwardedAskDetails(
    request: ForwardedPermissionRequest,
@@ -125,7 +151,7 @@
      requestId: request.id,
      source: request.source ?? "tool_call",
      agentName: request.requesterAgentName || null,
-@@ -136,6 +139,15 @@
+@@ -137,6 +140,15 @@
        ? { accessIntent: toAccessFacts(request.accessIntent) }
        : {}),
    };
@@ -141,7 +167,7 @@
  }
  
  /**
-@@ -320,10 +332,33 @@
+@@ -324,10 +336,33 @@
        requestPath,
      };
  
@@ -179,7 +205,7 @@
  
      this.recordForwardedDecision(
        request,
-@@ -444,6 +479,8 @@
+@@ -457,6 +492,8 @@
    private async resolveDecision(
      request: ForwardedPermissionRequest,
      logDetails: Record<string, unknown>,
@@ -188,7 +214,7 @@
    ): Promise<PermissionPromptDecision> {
      const check = request.accessIntent
        ? this.policy.resolve(request.accessIntent)
-@@ -481,8 +518,9 @@
+@@ -494,8 +531,9 @@
        "forwarded_permission.prompted",
        floor === undefined ? logDetails : { ...logDetails, floor },
      );
@@ -210,20 +236,9 @@
    hasUI: boolean;
    ui: PermissionDecisionUi;
    /** The session's working directory, stamped onto a forwarded request as the requester cwd. */
---- a/node_modules/@gotgenes/pi-permission-system/src/authority/forwarding-io.ts
-+++ b/node_modules/@gotgenes/pi-permission-system/src/authority/forwarding-io.ts
-@@ -531,6 +531,8 @@
-       id: parsed.id,
-       createdAt: parsed.createdAt,
-       requesterSessionId: parsed.requesterSessionId,
-+      ...(typeof parsed.nativeApprovalGeneration === "string"
-+        ? { nativeApprovalGeneration: parsed.nativeApprovalGeneration } : {}),
-       targetSessionId: parsed.targetSessionId,
-       requesterAgentName: parsed.requesterAgentName,
-       // Tolerant read: the payload and display fields are optional and may be
 --- a/node_modules/@gotgenes/pi-permission-system/src/authority/forwarding-liveness.ts
 +++ b/node_modules/@gotgenes/pi-permission-system/src/authority/forwarding-liveness.ts
-@@ -139,6 +139,7 @@
+@@ -137,6 +137,7 @@
      switch (target.source) {
        case "registry":
          return this.deps.registry.isServing(target.sessionId);
@@ -231,7 +246,7 @@
        case "env":
          return this.deps.heartbeats.read(target.sessionId) === "alive";
      }
-@@ -152,6 +153,7 @@
+@@ -150,6 +151,7 @@
            state: null,
            servingIds: this.deps.registry.servingIds(),
          };
@@ -251,7 +266,7 @@
          notice: describePromptNotice(
 --- a/node_modules/@gotgenes/pi-permission-system/src/authority/permission-forwarding.ts
 +++ b/node_modules/@gotgenes/pi-permission-system/src/authority/permission-forwarding.ts
-@@ -163,6 +163,7 @@
+@@ -172,6 +172,7 @@
  
  export type ForwardedPermissionRequest = {
    id: string;
@@ -259,7 +274,7 @@
    createdAt: number;
    requesterSessionId: string;
    targetSessionId: string;
-@@ -306,7 +307,7 @@
+@@ -332,7 +333,7 @@
   * is draining its inbox. `"env"` means the target lives in another process,
   * where that signal is unavailable.
   */
@@ -268,7 +283,7 @@
  
  /** The resolved forwarding target together with how it was found. */
  export interface PermissionForwardingTarget {
-@@ -348,6 +349,10 @@
+@@ -374,6 +375,10 @@
      const resolved = normalizePermissionForwardingSessionId(
        entry?.parentSessionId,
      );
@@ -281,7 +296,7 @@
      }
 --- a/node_modules/@gotgenes/pi-permission-system/src/authority/permission-prompt-component.ts
 +++ b/node_modules/@gotgenes/pi-permission-system/src/authority/permission-prompt-component.ts
-@@ -62,6 +62,7 @@
+@@ -63,6 +63,7 @@
  
  /** The resolved presentation context selected once per activation. */
  export interface PermissionPromptView extends PromptPreferences {
@@ -289,7 +304,7 @@
    mode: ExtensionContext["mode"];
    ui: PermissionPromptUi;
    /** What the inline dialog's terminal notification says; the fallback ignores it. */
-@@ -103,11 +104,11 @@
+@@ -104,11 +105,11 @@
    payload: PromptPayload,
    options?: RequestPermissionOptions,
  ): Promise<PermissionPromptDecision> {
@@ -303,7 +318,7 @@
        const reason = "The request was cancelled. No permission was granted.";
        return {
          approved: false, state: "denied", confirmationUnavailable: true,
-@@ -236,7 +237,8 @@
+@@ -237,7 +238,8 @@
      (tui, theme, keybindings, done) => {
        // The host's `done` is idempotent, so a human answer racing the abort
        // settles whichever arrives first.
@@ -344,28 +359,12 @@
 +    return this.get(sessionId) !== undefined;
    }
  }
---- a/node_modules/@gotgenes/pi-permission-system/src/authority/ask-dialog-queue.ts
-+++ b/node_modules/@gotgenes/pi-permission-system/src/authority/ask-dialog-queue.ts
-@@ -45,6 +45,13 @@
-  * between them and a released ask reads as its terminal entry.
-  */
- export class AskDialogQueue implements AskDialogAdmission, AskDialogRelease {
-+  /** Admit managed boundary confirmations alongside this node's native asks. */
-+  exposeManagedAdmission(service: object): void {
-+    Object.defineProperty(service, Symbol.for("pi-auto-review:admit-managed-dialog"), {
-+      value: (present: () => Promise<boolean>) => this.run(present, () => false),
-+    });
-+  }
-+
-   /** Settles once every ask admitted so far has been presented or released. */
-   private tail: Promise<void> = Promise.resolve();
-   /**
 --- a/node_modules/@gotgenes/pi-permission-system/src/index.ts
 +++ b/node_modules/@gotgenes/pi-permission-system/src/index.ts
-@@ -271,6 +271,10 @@
+@@ -313,6 +313,10 @@
      ),
    );
-
+ 
 +  if (process.env.PI_SANDBOX_CONTAINER === "1" && process.env.SANDBOX_SUBAGENTS === "1") {
 +    askDialogQueue.exposeManagedAdmission(permissionsService);
 +  }
@@ -373,3 +372,29 @@
    // Subscribe to @gotgenes/pi-subagents' child lifecycle events so child
    // sessions register/unregister without the core calling us (ADR 0002), and
    // so a child that bound its extensions without loading one of ours is
+--- a/node_modules/@gotgenes/pi-permission-system/src/authority/ask-narrowing.ts
++++ b/node_modules/@gotgenes/pi-permission-system/src/authority/ask-narrowing.ts
+@@ -78,7 +78,7 @@
+   // gains none.
+   const grantable =
+     offeredApproval !== undefined && suggestion.patterns.length > 0;
+-  return {
++  const narrowed: PromptPermissionDetails = {
+     ...rest,
+     payload: narrowBashAskPayload(details.payload, remaining),
+     ...(accessIntent === undefined
+@@ -100,6 +100,14 @@
+       ? {}
+       : { value: value === null ? null : head.command }),
+   };
++  // Only trusted managed forwarding fields survive narrowing, with their
++  // original non-enumerable descriptors. Never broaden the remaining ask.
++  for (const key of ["pi-auto-review:forwarded-cwd", "pi-auto-review:forwarded-signal"]) {
++    const symbol = Symbol.for(key);
++    const descriptor = Object.getOwnPropertyDescriptor(details, symbol);
++    if (descriptor) Object.defineProperty(narrowed, symbol, descriptor);
++  }
++  return narrowed;
+ }
+ 
+ /**

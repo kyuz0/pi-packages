@@ -21,10 +21,9 @@ function policy(patterns: Record<string, "allow" | "ask" | "deny">) {
   const manager = new PermissionManager({
     flavor: posixPathFlavor,
     policyLoader: {
-      loadGlobalConfig: () => ({ permission: { "*": "allow", bash: patterns } }),
-      loadProjectConfig: () => ({}),
-      loadAgentConfig: () => ({}),
-      loadProjectAgentConfig: () => ({}),
+      loadScopes: () => [{
+        name: "global", config: { permission: { "*": "allow", bash: patterns } }, floorsWhenInvalid: false,
+      }],
       getConfiguredMcpServerNames: () => [],
       getCacheStamp: () => "test-policy",
       getResolvedPolicyPaths: () => { throw new Error("unused by permission resolution"); },
@@ -121,7 +120,7 @@ test("a wrapper unit's session grant cannot approve an asking or denied sibling"
     assert.equal(check.state, "ask");
     assert.notEqual(check.source, "session");
     assert.equal(check.command, "git push origin main");
-    assert.deepEqual(check.askingUnits, [{ command: "git push origin main" }]);
+    assert.deepEqual(check.askingUnits, [{ command: "git push origin main", matchedPattern: "git push *" }]);
     assert.equal((await runner.run(descriptor(command, check), null)).action, "block");
     assert.equal(prompts, 1);
     assert.equal(decisions.at(-1)?.result, "deny");
@@ -147,7 +146,7 @@ test("an unresolved session-granted unit stays allow rather than winning a sibli
   assert.equal(check.state, "ask");
   assert.notEqual(check.source, "session");
   assert.equal(check.command, "git push origin main");
-  assert.deepEqual(check.askingUnits, [{ command: "git push origin main" }]);
+  assert.deepEqual(check.askingUnits, [{ command: "git push origin main", matchedPattern: "git push *" }]);
 });
 
 test("GateRunner cannot fast-path a session-sourced check clamped to ask", async () => {

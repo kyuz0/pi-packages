@@ -15,7 +15,12 @@ test("Pi supplies missing host peers to the protected loader on Node, Bun, and c
 }, async (t) => {
   const root = mkdtempSync(join(tmpdir(), "pi-subagents-host-modules-"));
   const modules = join(root, "node_modules");
-  const peerRoot = dirname(fileURLToPath(import.meta.resolve("pi-subagents")));
+  let peerRoot = dirname(fileURLToPath(import.meta.resolve("pi-subagents")));
+  while (!existsSync(join(peerRoot, "package.json")) || JSON.parse(readFileSync(join(peerRoot, "package.json"), "utf8")).name !== "pi-subagents") {
+    const parent = dirname(peerRoot);
+    assert.notEqual(parent, peerRoot, "pi-subagents manifest must enclose its public entry");
+    peerRoot = parent;
+  }
   const piDist = dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent")));
   const agentDir = join(root, "agent");
   const configPath = join(agentDir, "extensions/subagent/config.json");

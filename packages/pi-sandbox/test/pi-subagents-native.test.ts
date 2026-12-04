@@ -67,7 +67,8 @@ test("version gate accepts 0.66.0 and above and fails closed below it", () => {
   assert.equal(isCompatiblePiSubagentsVersion("0.66.2-beta.1"), true);
   assert.equal(isCompatiblePiSubagentsVersion("0.67.0"), true);
   assert.equal(isCompatiblePiSubagentsVersion("0.69.0"), true);
-  assert.equal(isCompatiblePiSubagentsVersion("1.66.0"), false);
+  assert.equal(isCompatiblePiSubagentsVersion("1.0.0"), true);
+  assert.equal(isCompatiblePiSubagentsVersion("1.66.0"), true);
   assert.equal(isCompatiblePiSubagentsVersion("0.65.9"), false);
   assert.equal(isCompatiblePiSubagentsVersion("0.66"), false);
   assert.equal(isCompatiblePiSubagentsVersion("unknown"), false);
@@ -233,4 +234,12 @@ test("protected runtime fails closed unless scheduled runs are disabled", async 
     else process.env.PI_CODING_AGENT_DIR = previous;
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+
+test("compiled bundle exports retain the same verified ceiling contract", () => {
+  assert.equal(resolvePiSubagentsModuleExtension({"./capability-ceiling": {
+    types: "./src/api/capability-ceiling.d.ts", default: "./bundle/capability-ceiling.js",
+  }}), ".js");
+  assert.throws(() => resolvePiSubagentsModuleExtension({"./capability-ceiling": "./bundle/other.js"}), /export changed/);
 });

@@ -3,7 +3,7 @@
 @@ -19,6 +19,15 @@
  import type { SubagentDetector } from "./subagent-detection";
  import type { SubagentSessionRegistry } from "./subagent-registry";
-
+ 
 +/** A reviewer verdict that can be resolved by one answer in the current chat. */
 +export interface ReviewerConfirmation {
 +  reason: string;
@@ -16,16 +16,16 @@
  /**
   * A non-terminal chain link's ruling on an `ask`: decide (`allow`/`deny`) or
   * pass the ask on to the next link (`defer`). A `deny` carries an optional
-@@ -26,7 +35,7 @@
+@@ -32,7 +41,7 @@
   */
  export type AuthorizerVerdict =
    | { kind: "allow" }
 -  | { kind: "deny"; reason?: string }
 +  | { kind: "deny"; reason?: string; confirmation?: ReviewerConfirmation }
-   | { kind: "defer" };
-
- /**
-@@ -71,6 +80,10 @@
+   | { kind: "defer" }
+   | { kind: "allow_units"; units: readonly string[] };
+ 
+@@ -78,6 +87,10 @@
   * wire so the serving node renders it under its own budget.
   */
  export interface TerminalAuthorizer {
@@ -38,10 +38,10 @@
    ): Promise<PermissionPromptDecision>;
 --- a/node_modules/@gotgenes/pi-permission-system/src/authority/authorizer-chain.ts
 +++ b/node_modules/@gotgenes/pi-permission-system/src/authority/authorizer-chain.ts
-@@ -40,6 +40,15 @@
-     async authorize(details) {
+@@ -48,6 +48,16 @@
+       let current = details;
        for (const link of links) {
-         const verdict = await link.authorize(details, query, log);
+         const verdict = await link.authorize(current, query, log);
 +        if (
 +          verdict.kind === "deny" && verdict.confirmation &&
 +          link.name === "pi-auto-review" &&
@@ -49,14 +49,15 @@
 +          process.env.SANDBOX_APPROVAL_MODE === "assisted" &&
 +          terminal.confirmReviewedOnce
 +        ) {
-+          return terminal.confirmReviewedOnce(details, verdict.confirmation);
++          const decision = await terminal.confirmReviewedOnce(current, verdict.confirmation);
++          return current === details ? decision : withNarrowedGrants(decision, current);
 +        }
-         const decision = decideFromVerdict(link.name, verdict);
-         if (decision) {
-           return decision;
+         const step = stepFromVerdict(link.name, verdict, current, log);
+         if (step.kind === "decided") {
+           return step.decision;
 --- a/node_modules/@gotgenes/pi-permission-system/src/authority/authorizer-selection.ts
 +++ b/node_modules/@gotgenes/pi-permission-system/src/authority/authorizer-selection.ts
-@@ -199,6 +199,13 @@
+@@ -209,6 +209,13 @@
        const authorize = this.deps.authorizerRegistry.get(name);
        if (authorize === undefined) {
          this.deps.chainAudit.auditUnregisteredLink({ requestId, name });
@@ -84,7 +85,7 @@
 @@ -69,6 +69,19 @@
      return this.deps.dialogs.run(() => this.present(details), releasedDecision);
    }
-
+ 
 +  confirmReviewedOnce(
 +    details: PromptPermissionDetails,
 +    confirmation: ReviewerConfirmation,
@@ -120,7 +121,7 @@
  }
 --- a/node_modules/@gotgenes/pi-permission-system/src/authority/permission-prompt-component.ts
 +++ b/node_modules/@gotgenes/pi-permission-system/src/authority/permission-prompt-component.ts
-@@ -107,6 +107,13 @@
+@@ -108,6 +108,13 @@
    const surface = chooseDecisionSurface(view, title, payload, options);
    try {
      const answer = await surface.ask(window);
@@ -134,7 +135,7 @@
      return answer === undefined
        ? window.expiredDecision()
        : attributeToHuman(answer, surface.via);
-@@ -141,7 +148,7 @@
+@@ -142,7 +149,7 @@
    payload: PromptPayload,
    options?: RequestPermissionOptions,
  ): DecisionSurface {
@@ -143,7 +144,7 @@
      return {
        via: "dialog",
        ask: (window) =>
-@@ -165,16 +172,18 @@
+@@ -166,16 +173,18 @@
    // The fallback renders once and cannot re-render, so it neither paints nor
    // offers an expansion; it substitutes a nominal width for the terminal size
    // it is never told, and the host's own select wraps from there.
@@ -166,24 +167,23 @@
 +    dialogSignal,
    );
  }
-
+ 
 --- a/node_modules/@gotgenes/pi-permission-system/src/authority/permission-dialog.ts
 +++ b/node_modules/@gotgenes/pi-permission-system/src/authority/permission-dialog.ts
-@@ -1,4 +1,5 @@
- import type { SessionGrantWidth } from "#src/session/approval-grant";
+@@ -1,3 +1,4 @@
 +import type { ReviewerConfirmation } from "./authorizer";
- import type { DecisionSource } from "./decision-source";
-
- export type PermissionDecisionState =
-@@ -135,6 +136,7 @@
+ import type {
+   ApprovalGrant,
+   SessionGrantWidth,
+@@ -147,6 +148,7 @@
  }
-
+ 
  export interface RequestPermissionOptions {
 +  reviewerConfirmation?: ReviewerConfirmation;
    /** Override the "for this session" option label (e.g. to show the suggested pattern). */
    sessionLabel?: string;
    /**
-@@ -173,6 +175,29 @@
+@@ -185,6 +187,29 @@
    const dialogOptions: PermissionDialogOptions = { signal };
    const dismissed = (answer: string | undefined): boolean =>
      answer === undefined && signal?.aborted === true;

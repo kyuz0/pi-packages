@@ -8,10 +8,11 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 
 const directory = resolve(process.argv[2] ?? "node_modules/pi-subagents");
-const { createParentWake, PARENT_WAKE_TEXT } = await import(pathToFileURL(join(directory, "src/shared/parent-wake.js")));
+const { createParentWake } = await import(pathToFileURL(join(directory, "src/shared/parent-wake.js")));
 const { trackReviewBranch } = await createJiti(import.meta.url).import(
   new URL("../packages/pi-auto-review/src/review/retained-context.ts", import.meta.url).href,
 );
+const PARENT_WAKE_TEXT = "Fixture child finished.";
 const cwd = await mkdtemp(join(tmpdir(), "pi-subagent-parent-wake-"));
 const settingsManager = SettingsManager.inMemory();
 const sessionManager = SessionManager.inMemory(cwd);
@@ -51,14 +52,14 @@ try {
   } });
   wake.bindSession({ sessionManager, isIdle: () => true });
   const update = { customType: "subagent-notify", content: "Fixture child finished.", display: true };
-  assert.equal(wake.sendMessage(update, { triggerTurn: true }), true);
+  assert.equal(wake.sendMessage(update, { triggerTurn: true }), false);
   // Two completions can arrive before the first wake starts.
   assert.equal(wake.sendMessage(update, { triggerTurn: true }), true);
   await Promise.all(deliveries);
-  const wakes = sessionManager.getBranch().filter(entry => entry.type === "custom_message" && entry.customType === "subagent-wake");
-  assert.equal(wakes.length, 1);
+  const wakes = sessionManager.getBranch().filter(entry => entry.type === "custom_message" && entry.customType === "subagent-notify");
+  assert.equal(wakes.length, 2);
   assert.equal(wakes[0].content, PARENT_WAKE_TEXT);
-  assert.equal(wakes[0].display, false);
+  assert.equal(wakes[0].display, true);
   assert.deepEqual(hookTriggers, ["custom"]);
   assert.equal(requests, 1);
   assert.ok(sessionManager.getBranch().some(entry => entry.type === "message" && entry.message.role === "assistant" && entry.message.stopReason === "stop"));

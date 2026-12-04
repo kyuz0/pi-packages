@@ -31,7 +31,7 @@ see its [README](packages/pi-statusline/README.md) for local loading and configu
 ## Requirements
 
 - Node.js 22.19 or newer
-- npm 11
+- npm (the selected compiler version is recorded in `package.json`)
 - Pi 1.1.0 or newer
 - `@gotgenes/pi-permission-system` 40.1.1 or later
 - Linux: `bubblewrap`, `socat`, and `ripgrep`
@@ -108,7 +108,7 @@ network connections through Sandbox Runtime's reviewed proxy. Its default
 persistent background RPC sessions, follow-up, and nested handoff. Set the
 trusted global provider to `pi-subagents` to let that extension own
 orchestration under the required native-background protection mode
-(`pi-subagents >=0.76.1`, deterministically validated on 0.76.1).
+(`pi-subagents >=0.76.1`, deterministically validated on 0.90.0).
 That mode validates a canonical agent whitelist and restricts children to
 `bash`, `read`, `grep`, `find`, and `ls`; writes go through sandboxed Bash. It
 is not whole-worker process isolation. Keep the default `builtin` provider for
@@ -119,19 +119,33 @@ tool. See the package READMEs for provider, platform, and trust-boundary details
 
 Run deterministic checks with `npm run check` and `npm test`. The external
 provider peer dependency is the range `pi-subagents >=0.76.1` with no upper pin,
-and the development dependency is pinned to `^0.76.1`. The compatibility gate
+and the development dependency follows `^0.90.0`. The compatibility gate
 verifies package layout, discovery, ceiling registration, launch guards, and
 child acknowledgement. Its model portion uses
 only already-exported credentials and prints `SKIP` rather than claiming
 success when model setup is absent.
 
-A GitHub Actions workflow (`.github/workflows/compat-latest.yml`) runs the
-deterministic `check` + test suite against the pinned development dependency on
-every push and nightly. Newer upstream releases must be audited and
-deliberately adopted; the loader's export/layout checks fail closed until then.
-The optional model job activates
-only when `PI_SUBAGENTS_GATE_MODEL` and a matching credential secret are
-configured.
+The existing compatibility workflow runs deterministic tests on pushes, pull
+requests and each night. Its nightly refresh checks stable dependency releases,
+updates workspace declarations and the lock, and selects matching native source
+archives with verified checksums. It prepares one dependency PR and explicitly
+starts its checks; GitHub does not trigger ordinary PR checks for a workflow-token
+push. Resolution runs without publication credentials; a separate main-defined
+workflow publishes only the transferred dependency metadata after checking its
+base, tree and originating run. Successful version-only updates merge through the
+repository's normal rules after the complete candidate matches an update
+regenerated from trusted `main`. Identical pending updates retain their existing
+commit and checks. Changes to patches, scripts or policy require review. Failed
+checks keep the current source and identify the update that needs repair.
+
+The read-only consumer gate overlays the exact source on Factory's published Pi
+image and exercises delegated work and approvals in Pi and FrostPi with a
+synthetic model. It records the Factory revision and image digest. Native helper
+compilation runs inside that image.
+
+The optional paid-model job runs only when explicitly selected in a manual
+workflow run on `main`, with `PI_SUBAGENTS_GATE_MODEL` and a matching credential
+secret configured. Dependency candidates receive no model credentials.
 
 ## Container policy entry points
 

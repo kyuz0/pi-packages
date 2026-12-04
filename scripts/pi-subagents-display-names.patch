@@ -1,6 +1,6 @@
 --- a/node_modules/pi-subagents/src/extension/public-execution.js
 +++ b/node_modules/pi-subagents/src/extension/public-execution.js
-@@ -192,6 +192,12 @@
+@@ -201,6 +201,12 @@
          if (typeof params.agent !== "string" || !params.agent.trim()) {
              return { ok: false, error: "Structured single-child execution requires agent to be a non-empty string.", mode: "workflow" };
          }
@@ -15,51 +15,51 @@
          }
 --- a/node_modules/pi-subagents/src/extension/schemas.js
 +++ b/node_modules/pi-subagents/src/extension/schemas.js
-@@ -143,7 +143,7 @@
-         description: "Management/control only; omit for execution. validate accepts workflow: true or a script path. Discover actions with {action:\"guide\",options:{topic:\"tool-reference\"}}."
+@@ -142,7 +142,7 @@
      })),
      capabilities: Type.Optional(Type.Boolean({ description: "list: compact capability rows/details without system prompts." })),
+     search: Type.Optional(Type.String({ minLength: 1, description: "list: case-insensitive match on agent name, alias, or description." })),
 -    name: Type.Optional(Type.String({ description: "schedule.create name." })),
 +    name: Type.Optional(Type.String({ description: "Display name for one child (1–80 characters), or the schedule.create name." })),
      id: Type.Optional(Type.String({
          description: "Run id/prefix for status/control."
      })),
-@@ -265,6 +265,7 @@
+@@ -270,6 +270,7 @@
  /** Values the model passes in `options`, checked with the same property schemas as flat callers. */
  export const SubagentOptionParams = Type.Object(SubagentOptionProperties, { additionalProperties: false });
  const ModelTopLevelProperties = {
 +    name: ModelProperties.name,
      agent, task, workflow, args, async, model, cwd, worktree, output, action, id, message,
      options: Type.Optional(Type.Unsafe({ type: "object", additionalProperties: true, description: "Every field not listed here, such as acceptance, timeoutMs, context, view and index; guide tool-reference/parameter-reference." })),
- };
+     // Appended after options so the earlier fields keep their order.
 --- a/node_modules/pi-subagents/src/runs/background/async-execution.js
 +++ b/node_modules/pi-subagents/src/runs/background/async-execution.js
-@@ -1912,6 +1912,7 @@
+@@ -1972,6 +1972,7 @@
                      permissionRules,
                      ...(capabilityCeiling ? { capabilityCeiling } : {}),
                      agent,
 +                    ...(params.displayName ? { displayName: params.displayName, label: params.displayName, sessionName: params.displayName } : {}),
                      task: taskText,
+                     ...(params.label ? { label: params.label } : {}),
                      ...(agentConfig.runner ? { runner: agentConfig.runner } : {}),
-                     ...(singleClaudeCodeOverride ? { claudeCodeOverrideArgs: singleClaudeCodeOverride.args } : {}),
-@@ -2032,7 +2033,7 @@
+@@ -2096,7 +2097,7 @@
              chainStepCount: 1,
              ...(lane ? { lane } : {}),
              ...(launcher ? { launcher } : {}),
--            steps: [{ agent, status: "pending", ...(lane ? { lane } : {}), ...(model ? { model } : {}), ...(contextLimit !== undefined ? { contextLimit } : {}) }],
-+            steps: [{ agent, ...(params.displayName ? { label: params.displayName, sessionName: params.displayName } : {}), status: "pending", ...(lane ? { lane } : {}), ...(model ? { model } : {}), ...(contextLimit !== undefined ? { contextLimit } : {}) }],
+-            steps: [{ agent, status: "pending", ...(params.label ? { label: params.label } : {}), ...(lane ? { lane } : {}), ...(model ? { model } : {}), ...(contextLimit !== undefined ? { contextLimit } : {}) }],
++            steps: [{ agent, ...(params.displayName ? { label: params.displayName, sessionName: params.displayName } : {}), status: "pending", ...(!params.displayName && params.label ? { label: params.label } : {}), ...(lane ? { lane } : {}), ...(model ? { model } : {}), ...(contextLimit !== undefined ? { contextLimit } : {}) }],
          }, path.join(asyncDir, "status.json"), launchParentSessionId, (proof) => emitProcessTerminalEvent(ctx, proof), (runnerProcessInstanceId) => params.activeAsyncCapacity?.markStarted(runnerProcessInstanceId), params.requestedCwd ?? runnerCwd);
      }
      catch (error) {
-@@ -2102,6 +2103,7 @@
+@@ -2166,6 +2167,7 @@
                  mode: "single",
                  ...(params.toolCallId ? { toolCallId: params.toolCallId } : {}),
                  agent,
 +                ...(params.displayName ? { displayName: params.displayName } : {}),
+                 description: agentRunDescription(agent, agentConfig, params.label),
                  task: task?.trim() ? PROMPT_REDACTED : undefined,
                  goal: (params.goal ?? task).trim() ? PROMPT_REDACTED : undefined,
-                 cwd: runnerCwd,
-@@ -2118,7 +2120,7 @@
+@@ -2183,7 +2185,7 @@
              });
          }
          return {
@@ -70,7 +70,7 @@
      };
 --- a/node_modules/pi-subagents/src/runs/background/async-job-tracker.js
 +++ b/node_modules/pi-subagents/src/runs/background/async-job-tracker.js
-@@ -779,6 +779,9 @@
+@@ -858,6 +858,9 @@
              ...(typeof info.completionOwnerId === "string" ? { completionOwnerId: info.completionOwnerId } : {}),
              mode: info.mode ?? (info.chain ? "chain" : "single"),
              description: info.goal ?? info.task,
@@ -82,7 +82,7 @@
              parallelGroups: validParallelGroups,
 --- a/node_modules/pi-subagents/src/runs/background/runner-child-launch.js
 +++ b/node_modules/pi-subagents/src/runs/background/runner-child-launch.js
-@@ -43,6 +43,7 @@
+@@ -44,6 +44,7 @@
          intercomSessionName: ctx.childIntercomTarget,
          projectTrusted: ctx.projectTrusted,
          sessionName: attempt.sessionName,
@@ -92,16 +92,16 @@
          childAgentName: step.agent,
 --- a/node_modules/pi-subagents/src/runs/foreground/execution.js
 +++ b/node_modules/pi-subagents/src/runs/foreground/execution.js
-@@ -247,7 +247,7 @@
+@@ -259,7 +259,7 @@
      // Display name for the child session: applied inside the child through its
      // runtime config and echoed back on the result payload so hosts can label
      // this run without reading the child's session file.
--    const childSessionName = deriveChildSessionName({ agent: agent.name, task: shared.originalTask ?? task });
-+    const childSessionName = options.displayName ?? deriveChildSessionName({ agent: agent.name, task: shared.originalTask ?? task });
+-    const childSessionName = deriveChildSessionName({ agent: agent.name, task: shared.originalTask ?? task, label: options.label });
++    const childSessionName = options.displayName ?? deriveChildSessionName({ agent: agent.name, task: shared.originalTask ?? task, label: options.label });
      const watchdogConfig = resolveWatchdogConfig(options.cwd ?? runtimeCwd);
      const childWatchdog = watchdogConfig.ok
          ? resolveChildWatchdogConfig({
-@@ -290,6 +290,7 @@
+@@ -303,6 +303,7 @@
          intercomSessionName: options.intercomSessionName,
          projectTrusted: options.projectTrusted,
          sessionName: childSessionName,
@@ -109,7 +109,7 @@
          orchestratorIntercomTarget: options.orchestratorIntercomTarget,
          runId: options.runId,
          childAgentName: agent.name,
-@@ -344,6 +345,7 @@
+@@ -357,6 +358,7 @@
          index: options.index ?? 0,
          agent: agent.name,
          task: shared.originalTask ?? task,
@@ -117,18 +117,18 @@
          ...(childSessionName ? { sessionName: childSessionName } : {}),
          ...(options.agentContract ? { agentContract: options.agentContract } : {}),
          launchContractDigest,
-@@ -1607,7 +1609,7 @@
+@@ -1693,7 +1695,7 @@
          ...options,
          capabilityCeiling: intersectSubagentCapabilityCeilings(options.capabilityCeiling ?? resolveCurrentSubagentCapabilityCeiling(options.parentSessionId), options.childRuntime?.capabilityCeiling),
      };
--    const childSessionName = deriveChildSessionName({ agent: agentName, task });
-+    const childSessionName = options.displayName ?? deriveChildSessionName({ agent: agentName, task });
+-    const childSessionName = deriveChildSessionName({ agent: agentName, task, label: options.label });
++    const childSessionName = options.displayName ?? deriveChildSessionName({ agent: agentName, task, label: options.label });
      const agent = agents.find((a) => a.name === agentName);
      if (!agent) {
          const diagnosticContext = options.unknownAgentDiagnosticContext
 --- a/node_modules/pi-subagents/src/runs/foreground/subagent-executor.js
 +++ b/node_modules/pi-subagents/src/runs/foreground/subagent-executor.js
-@@ -3129,6 +3129,7 @@
+@@ -3255,6 +3255,7 @@
          const asyncResult = await executeAsyncSingle(id, compactOptional({
              toolCallId: data.toolCallId,
              agent: params.agent,
@@ -136,26 +136,26 @@
              task: shouldForkAgent(contextPolicy, params.agent) ? wrapForkTask(params.task ?? "") : (params.task ?? ""),
              goal: params.task ?? "",
              agentConfig: a,
-@@ -3772,6 +3773,7 @@
-             controlConfig,
+@@ -3952,6 +3953,7 @@
              onControlEvent,
+             onWarning: (message, key) => reportSessionWarning(deps.state, message, key),
              intercomSessionName: childIntercomTarget,
 +            displayName: params.name,
              orchestratorIntercomTarget: childBridgeActive ? data.intercomBridge.orchestratorTarget : undefined,
              nestedRoute: foregroundControl?.nestedRoute,
              index: 0,
-@@ -7456,7 +7458,7 @@
+@@ -7877,7 +7879,7 @@
              if (workflowLaunchObserver) {
                  const singleTask = hasTasks && effectiveParams.tasks?.length === 1 ? effectiveParams.tasks[0] : undefined;
                  const singleSessionName = hasSingle
--                    ? deriveChildSessionName({ agent: effectiveParams.agent, task: effectiveParams.task })
-+                    ? effectiveParams.name ?? deriveChildSessionName({ agent: effectiveParams.agent, task: effectiveParams.task })
+-                    ? deriveChildSessionName({ agent: effectiveParams.agent, task: effectiveParams.task, label: effectiveParams.label })
++                    ? effectiveParams.name ?? deriveChildSessionName({ agent: effectiveParams.agent, task: effectiveParams.task, label: effectiveParams.label })
                      : singleTask
                          ? deriveChildSessionName({ agent: singleTask.agent, task: singleTask.task })
                          : undefined;
 --- a/node_modules/pi-subagents/src/runs/shared/async-status-projection.js
 +++ b/node_modules/pi-subagents/src/runs/shared/async-status-projection.js
-@@ -296,7 +296,9 @@
+@@ -328,7 +328,9 @@
      const node = {
          id: publicText(job.asyncId, "async", ctx.caps.maxStringLength),
          kind: kindForMode(job.mode),
@@ -168,7 +168,7 @@
          ...(updatedAt !== undefined ? { updatedAt } : {}),
 --- a/node_modules/pi-subagents/src/runs/shared/child-launch.js
 +++ b/node_modules/pi-subagents/src/runs/shared/child-launch.js
-@@ -158,6 +158,7 @@
+@@ -175,6 +175,7 @@
          agent: input.childAgentName,
          childIndex: input.childIndex,
          fanoutChild: fanout,
@@ -178,7 +178,7 @@
          ...(input.orchestratorIntercomTarget ? { orchestratorTarget: input.orchestratorIntercomTarget } : {}),
 --- a/node_modules/pi-subagents/src/runs/shared/subagent-prompt-runtime.js
 +++ b/node_modules/pi-subagents/src/runs/shared/subagent-prompt-runtime.js
-@@ -664,7 +664,10 @@
+@@ -808,7 +808,10 @@
          if (!event || typeof event !== "object" || !("systemPrompt" in event) || typeof event.systemPrompt !== "string")
              return undefined;
          registerNativeSupervisorClientOnce();
@@ -192,7 +192,7 @@
          }
 --- a/node_modules/pi-subagents/src/tui/render.js
 +++ b/node_modules/pi-subagents/src/tui/render.js
-@@ -496,7 +496,7 @@
+@@ -520,7 +520,7 @@
      const selectedStep = args.length === 0 ? laneStepForJob(job) : args[0];
      const trace = laneTraceForJob(job);
      const workspace = job.cwd ? boundedLaneValue(shortenPath(job.cwd)) : undefined;
@@ -201,7 +201,7 @@
          ?? boundedLaneValue(trace?.label)
          ?? (workspace ? undefined : boundedLaneValue(selectedStep?.workflowKey ?? job.workflowKey));
      const role = boundedLaneValue(selectedStep?.agent ?? trace?.agent ?? job.agents?.[0] ?? widgetJobName(job), 32) ?? "subagent";
-@@ -629,7 +629,8 @@
+@@ -664,7 +664,8 @@
      return compactTaskText(result?.task) ?? compactTaskText(progress?.task) ?? agent ?? fallback;
  }
  function foregroundSingleDisplayName(result) {
@@ -211,7 +211,7 @@
          ?? normalizedParallelDisplayText(result?.sessionName)
          ?? compactTaskText(result?.task)
          ?? "subagent";
-@@ -1054,7 +1055,7 @@
+@@ -1116,7 +1117,7 @@
      if (job.mode === "chain")
          return "chain";
      if (job.mode === "single" && job.agents?.length === 1)
@@ -220,7 +220,7 @@
      if (job.agents?.length)
          return formatWidgetAgents(job.agents);
      return job.mode ?? "subagent";
-@@ -1068,13 +1069,13 @@
+@@ -1130,13 +1131,13 @@
      return status === "complete" || status === "completed";
  }
  function singleChildAgentName(job, step) {

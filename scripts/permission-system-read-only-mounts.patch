@@ -3,9 +3,9 @@
 @@ -1,3 +1,4 @@
 +import { isReadOnlyDocumentMount } from "#src/path/container-read-only-mounts";
  import type { AccessPath } from "#src/access-intent/access-path";
- import type { BashExternalPath } from "#src/access-intent/bash/bash-path-resolver";
- import type { TokenEffect } from "#src/access-intent/effect";
-@@ -76,14 +77,17 @@ export function selectUncoveredExternalPaths(
+ import type {
+   BashExternalPath,
+@@ -81,14 +82,15 @@
    accesses: readonly BashExternalPath[],
    resolver: ScopedPermissionResolver,
    agentName: string | undefined,
@@ -13,14 +13,12 @@
  ): ExternalPathCoverage {
    const uncovered: UncoveredExternalPath[] = [];
    const sessionCovered: AccessPath[] = [];
-   for (const { path, effect } of accesses) {
+   for (const { path, effect, unlocated } of accesses) {
 -    const surface = capabilitySurfaceForEffect(
 -      "external_directory",
 -      effect.effect,
 -    );
-+    // An unknown shell command cannot modify a kernel-enforced read-only
-+    // document mount. Require its ordinary read grant without claiming that
-+    // the parser proved the command read-only. Known writes remain denied.
++    // The kernel enforces this mount's read-only mode; known writes stay denied.
 +    const surface = effect.effect === "unproven" && readOnlyMount(path.boundaryValue())
 +      ? "external_directory_read"
 +      : capabilitySurfaceForEffect("external_directory", effect.effect);

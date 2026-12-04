@@ -1,4 +1,5 @@
 """Apply version-checked container adaptations to pinned remote packages."""
+import argparse
 import hashlib
 import io
 import json
@@ -13,6 +14,9 @@ import urllib.request
 root = Path(__file__).resolve().parents[1]
 modules = root / 'node_modules'
 sources = json.loads((root / 'scripts/container-sources.json').read_text())
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--check', action='store_true', help='Check and apply package adaptations without installing native helpers')
+args = parser.parse_args()
 
 
 def remote(name):
@@ -41,34 +45,38 @@ def replace(path, old, new):
 
 # Bubblewrap 0.13 uses mount_setattr for read-only binds, which works inside
 # rootless SELinux containers where legacy remount operations are denied.
-with remote('bubblewrap') as source, tempfile.TemporaryDirectory() as tmp:
-    build = Path(tmp)
-    for entry in source.getmembers():
-        parts = Path(entry.name).parts[1:]
-        if not parts or '..' in parts or entry.isdir():
-            continue
-        original = entry
-        if entry.issym():
-            resolved = posixpath.normpath(posixpath.join(posixpath.dirname(entry.name), entry.linkname))
-            if not resolved.startswith(entry.name.split('/', 1)[0] + '/'):
-                raise RuntimeError('Source symlink escapes archive: ' + entry.name)
-            entry = source.getmember(resolved)
-        if not entry.isfile():
-            raise RuntimeError('Unexpected Bubblewrap source entry: ' + original.name)
-        target = build.joinpath(*parts)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(source.extractfile(entry).read())
-        target.chmod(entry.mode & 0o755)
-    subprocess.run(['meson', 'setup', str(build / 'build'), str(build), '--prefix=/usr/local',
-                    '-Dtests=false', '-Dman=disabled', '-Dbash_completion=disabled',
-                    '-Dzsh_completion=disabled'], check=True)
-    subprocess.run(['ninja', '-C', str(build / 'build'), 'install'], check=True)
+if not args.check:
+    with remote('bubblewrap') as source, tempfile.TemporaryDirectory() as tmp:
+        build = Path(tmp)
+        for entry in source.getmembers():
+            parts = Path(entry.name).parts[1:]
+            if not parts or '..' in parts or entry.isdir():
+                continue
+            original = entry
+            if entry.issym():
+                resolved = posixpath.normpath(posixpath.join(posixpath.dirname(entry.name), entry.linkname))
+                if not resolved.startswith(entry.name.split('/', 1)[0] + '/'):
+                    raise RuntimeError('Source symlink escapes archive: ' + entry.name)
+                entry = source.getmember(resolved)
+            if not entry.isfile():
+                raise RuntimeError('Unexpected Bubblewrap source entry: ' + original.name)
+            target = build.joinpath(*parts)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(source.extractfile(entry).read())
+            target.chmod(entry.mode & 0o755)
+        subprocess.run(['meson', 'setup', str(build / 'build'), str(build), '--prefix=/usr/local',
+                        '-Dtests=false', '-Dman=disabled', '-Dbash_completion=disabled',
+                        '-Dzsh_completion=disabled'], check=True)
+        subprocess.run(['ninja', '-C', str(build / 'build'), 'install'], check=True)
 
 # Fail closed on dependency updates: every edit must match exactly once.
-assert json.loads((modules / '@anthropic-ai/sandbox-runtime/package.json').read_text())['version'] == '0.0.79'
-assert json.loads((modules / '@earendil-works/pi-coding-agent/package.json').read_text())['version'] == '1.2.0'
-assert json.loads((modules / 'pi-subagents/package.json').read_text())['version'] == '0.78.0'
-assert json.loads((modules / '@gotgenes/pi-permission-system/package.json').read_text())['version'] == '40.2.0'
+dependencies = json.loads((root / 'package.json').read_text())['dependencies']
+for name in ('@anthropic-ai/sandbox-runtime', '@earendil-works/pi-coding-agent',
+             'pi-subagents', '@gotgenes/pi-permission-system'):
+    expected = dependencies[name]
+    actual = json.loads((modules / name / 'package.json').read_text())['version']
+    if actual != expected:
+        raise RuntimeError(f'{name}: installed {actual}, expected selected dependency {expected}; run npm ci before preparing the container')
 replace('@gotgenes/pi-permission-system/src/config/config-paths.ts',
         'return join(getGlobalConfigDir(agentDir), "config.json");',
         'return process.env.PI_SANDBOX_CONTAINER === "1" ? "/opt/pi-security/config/permissions.json" : join(getGlobalConfigDir(agentDir), "config.json");')
@@ -79,7 +87,7 @@ replace('@gotgenes/pi-permission-system/src/config/config-loader.ts',
 # assisted mode may ask for one-time consent to a valid reviewer verdict.
 for patch in ('permission-system-review.patch', 'permission-system-copy.patch', 'permission-system-read-only-mounts.patch', 'permission-system-managed-project.patch',
               'pi-subagents-approval-origin.patch', 'pi-subagents-display-names.patch',
-              'pi-subagents-parent-wake.patch', 'pi-subagents-stop-rpc.patch', 'permission-system-subagents.patch'):
+              'pi-subagents-stop-rpc.patch', 'permission-system-subagents.patch'):
     subprocess.run(['git', 'apply', str(root / 'scripts' / patch)], cwd=root, check=True)
 replace('@anthropic-ai/sandbox-runtime/dist/sandbox/linux-sandbox-utils.js',
         "bwrapArgs.push('--dev', '/dev');",
@@ -91,7 +99,7 @@ mask.write_bytes(b'')
 mask.chmod(0o444)
 p = modules / '@anthropic-ai/sandbox-runtime/dist/sandbox/linux-sandbox-utils.js'
 s = p.read_text()
-assert s.count("'/dev/null'") == 7, s.count("'/dev/null'")
+assert s.count("'/dev/null'") == 6, s.count("'/dev/null'")
 p.write_text(s.replace("'/dev/null'", repr(str(mask))))
 
 # Keep the upstream PID/user namespace and seccomp implementation. SELinux can
@@ -106,13 +114,20 @@ with remote('sandbox-runtime') as source, tempfile.TemporaryDirectory() as tmp:
     old = '&& errno != EPERM) {\n        die("apply-seccomp: mount(/proc)");'
     assert code.count(old) == 1
     path.write_text(code.replace(old, '&& errno != EPERM && errno != EACCES) {\n        die("apply-seccomp: mount(/proc)");'))
-    machine = platform.machine()
-    arch = {'x86_64': 'x64', 'aarch64': 'arm64'}[machine]
-    subprocess.run(['gcc', '-static', '-O2', '-o', str(build / 'generate'), str(build / 'seccomp-unix-block.c'), '-lseccomp'], check=True)
-    subprocess.run([str(build / 'generate'), str(build / 'filter.bpf'), machine], check=True)
-    data = (build / 'filter.bpf').read_bytes()
-    (build / 'unix-block-bpf.h').write_text('static const unsigned char unix_block_bpf[] = {' + ','.join(str(b) for b in data) + '};\n')
-    output = modules / '@anthropic-ai/sandbox-runtime/vendor/seccomp' / arch / 'apply-seccomp'
-    subprocess.run(['gcc', '-static', '-O2', '-Wall', '-Wextra', '-I', tmp, '-o', str(output), str(path)], check=True)
-    subprocess.run(['strip', str(output)], check=True)
+    if not args.check:
+        machine = platform.machine()
+        arch = {'x86_64': 'x64', 'aarch64': 'arm64'}[machine]
+        subprocess.run(['gcc', '-static', '-O2', '-o', str(build / 'generate'), str(build / 'seccomp-unix-block.c'), '-lseccomp'], check=True)
+        # Match upstream's build: the helper stacks Unix-socket and namespace
+        # filters. Neither filter may disappear when rebuilding for a container.
+        arrays = []
+        for rules, symbol in (('unix', 'unix_block_bpf'), ('namespaces', 'namespace_block_bpf')):
+            target = build / (rules + '.bpf')
+            subprocess.run([str(build / 'generate'), str(target), machine, rules], check=True)
+            data = target.read_bytes()
+            arrays.append('static const unsigned char ' + symbol + '[] = {' + ','.join(str(b) for b in data) + '};\n')
+        (build / 'unix-block-bpf.h').write_text(''.join(arrays))
+        output = modules / '@anthropic-ai/sandbox-runtime/vendor/seccomp' / arch / 'apply-seccomp'
+        subprocess.run(['gcc', '-static', '-O2', '-Wall', '-Wextra', '-I', tmp, '-o', str(output), str(path)], check=True)
+        subprocess.run(['strip', str(output)], check=True)
 print('Prepared pinned security packages and nested-container adaptations')

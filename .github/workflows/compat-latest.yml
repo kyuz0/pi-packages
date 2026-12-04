@@ -13,12 +13,21 @@ on:
     branches: [main]
   pull_request:
   schedule:
-    # Nightly (04:17 UTC). Catch upstream releases that land outside PR hours.
-    - cron: '17 4 * * *'
+    # Nightly (01:17 UTC). Catch upstream releases that land outside PR hours.
+    - cron: '17 1 * * *'
   workflow_dispatch:
+    inputs:
+      model_gate:
+        description: Run the optional paid-model check on trusted main
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+
+concurrency:
+  group: security-dependencies-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   pinned-suite:
@@ -30,22 +39,85 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Select the declared npm compiler
+        run: npm install --global "$(node -p "require('./package.json').packageManager")"
       - run: npm ci
       - name: Install sandbox runtime host dependencies
-        run: sudo apt-get update && sudo apt-get install -y ripgrep bubblewrap socat
+        run: sudo apt-get update && sudo apt-get install -y ripgrep bubblewrap socat tmux
+      - name: Provision the upstream namespace prerequisite on this disposable runner
+        run: |
+          # This read-only, secret-free VM tests SRT's own isolation. Ubuntu's
+          # separate bwrap child profile denies the capabilities its helper
+          # needs before installing the workload filter (upstream SRT #429).
+          if [[ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
+            sysctl -n kernel.apparmor_restrict_unprivileged_userns > "$RUNNER_TEMP/pi-native-userns-policy"
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          policy=/etc/apparmor.d/bwrap-userns-restrict
+          if [[ -f "$policy" ]]; then
+            owner=$(dpkg-query -S "$policy")
+            if [[ "$owner" != "apparmor: $policy" ]]; then
+              echo "Unexpected owner of $policy: $owner. Review this runner's Bubblewrap policy before native tests." >&2
+              exit 1
+            fi
+            loaded=$(sudo awk '$1=="bwrap" || $1=="unpriv_bwrap" {print $1 " " $2}' /sys/kernel/security/apparmor/profiles | sort)
+            if [[ -n "$loaded" ]]; then
+              expected=$(printf 'bwrap (enforce)\nunpriv_bwrap (enforce)')
+              if [[ "$loaded" != "$expected" ]]; then
+                printf 'Unexpected Bubblewrap policy state:\n%s\nRestore the package policy before running native tests.\n' "$loaded" >&2
+                exit 1
+              fi
+              printf '%s\n' "$loaded" > "$RUNNER_TEMP/pi-native-bwrap-profiles"
+              sudo apparmor_parser -R "$policy"
+            fi
+          fi
+      - name: Verify the native namespace prerequisite and workload denial
+        run: node --experimental-strip-types --test packages/pi-sandbox/test/runtime-namespaces.test.ts
       - name: Type check + tests (pinned)
         run: |
           echo "Pinned pi-subagents: $(node -p "require('./node_modules/pi-subagents/package.json').version")"
           npm run check
           npm test
+      - name: Check dependency refresh regressions
+        run: python3 -m unittest discover -s tests -p test_dependency_updates.py
+      - name: Verify container adaptations against the installed packages
+        run: python3 scripts/prepare-container.py --check
       - name: Native-background compatibility gate (pinned)
-        run: npm run gate:pi-subagents
+        run: |
+          npm run gate:pi-subagents
+          node scripts/check-subagent-parent-wake.mjs
+
+      - name: Restore and verify the runner's original namespace policy
+        if: always()
+        run: |
+          # Attempt both restorations even if one fails, then fail the job.
+          restore_status=0
+          if [[ -f "$RUNNER_TEMP/pi-native-bwrap-profiles" ]]; then
+            sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict || restore_status=1
+            expected=$(cat "$RUNNER_TEMP/pi-native-bwrap-profiles")
+            actual=$(sudo awk '$1=="bwrap" || $1=="unpriv_bwrap" {print $1 " " $2}' /sys/kernel/security/apparmor/profiles | sort) || restore_status=1
+            if [[ "$actual" != "$expected" ]]; then
+              printf 'Bubblewrap policy restoration differs: expected %s; observed %s\n' "$expected" "$actual" >&2
+              restore_status=1
+            fi
+          fi
+          if [[ -f "$RUNNER_TEMP/pi-native-userns-policy" ]]; then
+            previous=$(cat "$RUNNER_TEMP/pi-native-userns-policy")
+            sudo sysctl -w "kernel.apparmor_restrict_unprivileged_userns=$previous" || restore_status=1
+            actual=$(sysctl -n kernel.apparmor_restrict_unprivileged_userns) || restore_status=1
+            if [[ "$actual" != "$previous" ]]; then
+              echo "User-namespace sysctl restoration differs: expected $previous; observed $actual" >&2
+              restore_status=1
+            fi
+          fi
+          exit "$restore_status"
 
   # NOTE: `secrets` cannot be referenced from a job-level `if`. The opt-in is
   # therefore implemented by importing the secrets into a job-level `env` and
   # gating each step with `if: env.PI_SUBAGENTS_GATE_MODEL != ''`. When no
   # model secret is configured, the job prints a skip notice and is green.
   model-gate:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.model_gate
     name: Model-backed compat gate (opt-in)
     runs-on: ubuntu-latest
     env:
@@ -79,3 +151,68 @@ jobs:
       - name: Run compatibility gate
         if: env.PI_SUBAGENTS_GATE_MODEL != ''
         run: npm run gate:pi-subagents
+
+  factory-client:
+    name: Packaged Pi and FrostPi consumer
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: kyuz0/ai-sandbox-factory
+          ref: ${{ vars.FACTORY_CONSUMER_REF || 'main' }}
+          path: factory
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: factory/pyproject.toml
+          check-latest: true
+      - name: Install the existing consumer fixture
+        working-directory: factory
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y podman socat
+          python -m pip install -e . playwright
+          python -m playwright install --with-deps chromium
+      - name: Verify production security inputs and both shipped clients
+        working-directory: factory
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+        run: python tests/security_overlay.py --source-commit "$SOURCE_SHA" --output "$RUNNER_TEMP/factory-client"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: factory-client-results
+          path: ${{ runner.temp }}/factory-client
+
+  resolve-dependencies:
+    name: Generate the trusted dependency update
+    if: (github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/dependency-refresh')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Resolve updated versions, lock and source checksums without publication credentials
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/update-dependencies.py --apply --output "$RUNNER_TEMP/dependency-updates.json"
+      - name: Bind the generated patch to this base, candidate and run
+        run: python3 scripts/dependency-pr.py --generate "$RUNNER_TEMP/dependency-update"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trusted-dependency-update
+          path: ${{ runner.temp }}/dependency-update
+          if-no-files-found: error
