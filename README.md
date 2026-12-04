@@ -129,10 +129,11 @@ The existing compatibility workflow runs deterministic tests on pushes, pull
 requests and each night. Its nightly refresh checks stable dependency releases,
 updates workspace declarations and the lock, and selects matching native source
 archives with verified checksums. It prepares one dependency PR and explicitly
-starts its checks; GitHub does not trigger ordinary PR checks for a workflow-token
-push. Resolution runs without publication credentials; a separate main-defined
-workflow publishes only the transferred dependency metadata after checking its
-base, tree and originating run. Successful version-only updates merge through the
+dispatches its read-only checks. GitHub can hold workflow-created PR checks for
+approval. Resolution runs without publication credentials. A separate main-defined
+publisher validates the transferred metadata's base, tree and originating run,
+waits for the exact candidate's checks, and completes the normal merge. It can
+resume a successful check run after interruption. Version-only updates merge through the
 repository's normal rules after the complete candidate matches an update
 regenerated from trusted `main`. Identical pending updates retain their existing
 commit and checks. Changes to patches, scripts or policy require review. Failed

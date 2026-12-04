@@ -72,3 +72,9 @@ exit alone can precede trailing pipe data. Force exit before final Unicode
 output and diagnostics in tests, including cancellation while a descendant
 holds the pipe open. Fixture writers must flush through stream callbacks,
 without immediate process.exit or a delay used as a substitute for draining.
+
+Keep a trusted publisher responsible for waiting on the exact dispatched run,
+validating its current-attempt jobs and artifact, and completing the normal merge.
+Recover a lost publisher using its existing successful run rather than rebuilding.
+Exercise the full hosted event flow before claiming automatic promotion works;
+unit tests do not establish delivery of a follow-on workflow event.

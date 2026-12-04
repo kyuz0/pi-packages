@@ -213,11 +213,24 @@ class BotWorkflowTests(unittest.TestCase):
                 return expected
             if args[:2] == ('git', 'rev-parse'):
                 return candidate
+            if args[:4] == ('gh', 'api', '--method', 'POST'):
+                return json.dumps({'workflow_run_id': 777})
             return ''
+        checked = {'id': 777, 'run_attempt': 1, 'status': 'completed', 'conclusion': 'success',
+                   'event': 'workflow_dispatch', 'head_branch': promotion.BRANCH, 'head_sha': sha,
+                   'path': '.github/workflows/' + promotion.WORKFLOW,
+                   'head_repository': {'full_name': promotion.REPOSITORY}, 'html_url': 'https://example.test/run/777'}
         def api(path):
+            if path.startswith('pulls?state=closed'):
+                return []
             if path.startswith('pulls?'):
                 return [{'number': 1, 'head': {'sha': sha}}]
-            return {'workflow_runs': [{'status': 'completed', 'conclusion': 'success'}] if previous_success else []}
+            if '/jobs?' in path:
+                return {'jobs': [{'name': name, 'run_attempt': 1, 'status': 'completed', 'conclusion': 'success'}
+                                for name in ('Pinned suite', 'Packaged Pi and FrostPi consumer', 'Generate the trusted dependency update')]}
+            if path.startswith('actions/runs/'):
+                return checked
+            return {'workflow_runs': [checked] if previous_success else []}
         temporary = self.enterContext(tempfile.TemporaryDirectory())
         event_path = Path(temporary) / 'event.json'
         event_path.write_text(json.dumps({'workflow_run': {'id': 123, 'run_attempt': 1, 'conclusion': 'success',
@@ -246,17 +259,79 @@ class BotWorkflowTests(unittest.TestCase):
     def test_identical_pending_update_reuses_commit_and_recovers_dispatch(self):
         calls = self.invoke()
         self.assertFalse(any(row[:2] in (('git', 'commit'), ('git', 'push')) for row in calls))
-        self.assertTrue(any(row[:3] == ('gh', 'workflow', 'run') for row in calls))
+        self.assertTrue(any(row[:4] == ('gh', 'api', '--method', 'POST') for row in calls))
+        restore = next(i for i, row in enumerate(calls) if row[:3] == ('gh', 'run', 'download'))
+        self.assertIn(('git', 'reset', '--hard', 'origin/main'), calls[:restore])
+        self.assertIn(('git', 'switch', '--detach', 'origin/main'), calls[:restore])
 
-    def test_green_compatibility_with_failed_publisher_retries_same_open_head(self):
+    def test_green_run_after_interrupted_publisher_merges_without_rebuilding(self):
         calls = self.invoke(previous_success=True)
-        self.assertTrue(any(row[:3] == ('gh', 'workflow', 'run') for row in calls))
+        self.assertFalse(any(row[:4] == ('gh', 'api', '--method', 'POST') for row in calls))
+        self.assertTrue(any(row[:3] == ('gh', 'pr', 'merge') for row in calls))
         self.assertFalse(any(row[:2] in (('git', 'commit'), ('git', 'push')) for row in calls))
 
     def test_superseded_bot_pr_closes_without_dispatching_obsolete_head(self):
         calls = self.invoke(dirty=False)
         self.assertTrue(any(row[:3] == ('gh', 'pr', 'close') for row in calls))
         self.assertFalse(any(row[:3] == ('gh', 'workflow', 'run') for row in calls))
+
+
+class CompatibilityReceiptTests(unittest.TestCase):
+    def setUp(self):
+        self.sha = 'a' * 40
+        self.checked = {'id': 777, 'run_attempt': 2, 'status': 'completed', 'conclusion': 'success',
+                        'event': 'workflow_dispatch', 'head_branch': promotion.BRANCH, 'head_sha': self.sha,
+                        'path': '.github/workflows/' + promotion.WORKFLOW,
+                        'head_repository': {'full_name': promotion.REPOSITORY}, 'html_url': 'https://example.test/run/777'}
+        self.jobs = [{'name': name, 'run_attempt': 2, 'status': 'completed', 'conclusion': 'success'}
+                     for name in ('Pinned suite', 'Packaged Pi and FrostPi consumer', 'Generate the trusted dependency update')]
+
+    def test_wait_uses_the_dispatched_id_and_requires_every_current_attempt_gate(self):
+        responses = [{'workflow_runs': []}, dict(self.checked, status='queued', conclusion=None), self.checked, {'jobs': self.jobs}]
+        with patch.object(promotion, 'api', side_effect=responses) as api, \
+             patch.object(promotion, 'run', return_value=json.dumps({'workflow_run_id': 777})) as run, \
+             patch.object(promotion.time, 'sleep') as sleep:
+            result = promotion.wait_for_checks(self.sha)
+        self.assertEqual(result, self.checked)
+        self.assertEqual([call.args[0] for call in api.call_args_list][1:3], ['actions/runs/777'] * 2)
+        self.assertEqual(run.call_args.args[:4], ('gh', 'api', '--method', 'POST'))
+        sleep.assert_called_once_with(10)
+
+    def test_missing_failed_skipped_or_old_attempt_gate_cannot_merge(self):
+        for mode in ('missing', 'failure', 'skipped', 'old', 'duplicate'):
+            jobs = [dict(job) for job in self.jobs]
+            if mode == 'missing': jobs.pop(1)
+            elif mode == 'old': jobs[1]['run_attempt'] = 1
+            elif mode == 'duplicate': jobs.append(dict(jobs[1]))
+            else: jobs[1]['conclusion'] = mode
+            with self.subTest(mode=mode), patch.object(promotion, 'api', side_effect=[self.checked, {'jobs': jobs}]), \
+                 self.assertRaisesRegex(ValueError, 'attempt 2 has no successful Packaged Pi and FrostPi consumer'):
+                promotion.wait_for_checks(self.sha, run_id=777)
+
+    def test_wrong_head_event_branch_repository_or_workflow_is_rejected(self):
+        for field, value in [('head_sha', 'b' * 40), ('event', 'pull_request'), ('head_branch', 'untrusted'),
+                             ('head_repository', {'full_name': 'other/repository'}), ('path', '.github/workflows/other.yml')]:
+            with self.subTest(field=field), patch.object(promotion, 'api', return_value=dict(self.checked, **{field: value})), \
+                 self.assertRaisesRegex(ValueError, 'does not match'):
+                promotion.wait_for_checks(self.sha, run_id=777)
+
+    def test_failed_exact_run_is_reported_without_a_hidden_retry(self):
+        with patch.object(promotion, 'api', return_value=dict(self.checked, conclusion='failure')), \
+             patch.object(promotion, 'run') as run, self.assertRaisesRegex(ValueError, 'attempt 2 ended failure.*example.test/run/777'):
+            promotion.wait_for_checks(self.sha, run_id=777)
+        run.assert_not_called()
+
+    def test_dispatch_must_return_a_concrete_run_id(self):
+        for response in ({}, {'workflow_run_id': '777'}, {'workflow_run_id': True}):
+            with self.subTest(response=response), patch.object(promotion, 'api', return_value={'workflow_runs': []}), \
+                 patch.object(promotion, 'run', return_value=json.dumps(response)), \
+                 self.assertRaisesRegex(ValueError, 'dispatch returned no valid workflow_run_id'):
+                promotion.wait_for_checks(self.sha)
+
+    def test_already_merged_exact_head_is_idempotent_but_a_closed_review_is_not(self):
+        for sha, merged, expected in [(self.sha, 'date', True), (self.sha, None, False), ('b' * 40, 'date', False)]:
+            with self.subTest(sha=sha, merged=merged), patch.object(promotion, 'api', return_value=[{'head': {'sha': sha}, 'merged_at': merged}]):
+                self.assertEqual(promotion.merged_candidate(self.sha), expected)
 
 
 class ArtifactTransferTests(unittest.TestCase):
