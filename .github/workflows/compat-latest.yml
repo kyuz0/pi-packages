@@ -62,7 +62,7 @@ jobs:
             fi
             loaded=$(sudo awk '$1=="bwrap" || $1=="unpriv_bwrap" {print $1 " " $2}' /sys/kernel/security/apparmor/profiles | sort)
             if [[ -n "$loaded" ]]; then
-              expected=$(printf 'bwrap (unconfined)\nunpriv_bwrap (enforce)')
+              expected=$(printf 'bwrap (enforce)\nunpriv_bwrap (enforce)')
               if [[ "$loaded" != "$expected" ]]; then
                 printf 'Unexpected Bubblewrap policy state:\n%s\nRestore the package policy before running native tests.\n' "$loaded" >&2
                 exit 1
