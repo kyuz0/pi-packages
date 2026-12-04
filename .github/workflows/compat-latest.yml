@@ -44,15 +44,35 @@ jobs:
       - run: npm ci
       - name: Install sandbox runtime host dependencies
         run: sudo apt-get update && sudo apt-get install -y ripgrep bubblewrap socat tmux
-      - name: Enable the upstream user-namespace prerequisite on this disposable runner
+      - name: Provision the upstream namespace prerequisite on this disposable runner
         run: |
-          # Upstream requires capability-bearing user namespaces. Provision this
-          # read-only, secret-free runner; the workload's seccomp policy still
-          # denies nested namespaces, exercised by runtime-namespaces.test.ts.
+          # This read-only, secret-free VM tests SRT's own isolation. Ubuntu's
+          # separate bwrap child profile denies the capabilities its helper
+          # needs before installing the workload filter (upstream SRT #429).
           if [[ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
             sysctl -n kernel.apparmor_restrict_unprivileged_userns > "$RUNNER_TEMP/pi-native-userns-policy"
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
+          policy=/etc/apparmor.d/bwrap-userns-restrict
+          if [[ -f "$policy" ]]; then
+            owner=$(dpkg-query -S "$policy")
+            if [[ "$owner" != "apparmor: $policy" ]]; then
+              echo "Unexpected owner of $policy: $owner. Review this runner's Bubblewrap policy before native tests." >&2
+              exit 1
+            fi
+            loaded=$(sudo awk '$1=="bwrap" || $1=="unpriv_bwrap" {print $1 " " $2}' /sys/kernel/security/apparmor/profiles | sort)
+            if [[ -n "$loaded" ]]; then
+              expected=$(printf 'bwrap (unconfined)\nunpriv_bwrap (enforce)')
+              if [[ "$loaded" != "$expected" ]]; then
+                printf 'Unexpected Bubblewrap policy state:\n%s\nRestore the package policy before running native tests.\n' "$loaded" >&2
+                exit 1
+              fi
+              printf '%s\n' "$loaded" > "$RUNNER_TEMP/pi-native-bwrap-profiles"
+              sudo apparmor_parser -R "$policy"
+            fi
+          fi
+      - name: Verify the native namespace prerequisite and workload denial
+        run: node --experimental-strip-types --test packages/pi-sandbox/test/runtime-namespaces.test.ts
       - name: Type check + tests (pinned)
         run: |
           echo "Pinned pi-subagents: $(node -p "require('./node_modules/pi-subagents/package.json').version")"
@@ -67,13 +87,30 @@ jobs:
           npm run gate:pi-subagents
           node scripts/check-subagent-parent-wake.mjs
 
-      - name: Restore the runner's original user-namespace policy
+      - name: Restore and verify the runner's original namespace policy
         if: always()
         run: |
+          # Attempt both restorations even if one fails, then fail the job.
+          restore_status=0
+          if [[ -f "$RUNNER_TEMP/pi-native-bwrap-profiles" ]]; then
+            sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict || restore_status=1
+            expected=$(cat "$RUNNER_TEMP/pi-native-bwrap-profiles")
+            actual=$(sudo awk '$1=="bwrap" || $1=="unpriv_bwrap" {print $1 " " $2}' /sys/kernel/security/apparmor/profiles | sort) || restore_status=1
+            if [[ "$actual" != "$expected" ]]; then
+              printf 'Bubblewrap policy restoration differs: expected %s; observed %s\n' "$expected" "$actual" >&2
+              restore_status=1
+            fi
+          fi
           if [[ -f "$RUNNER_TEMP/pi-native-userns-policy" ]]; then
             previous=$(cat "$RUNNER_TEMP/pi-native-userns-policy")
-            sudo sysctl -w "kernel.apparmor_restrict_unprivileged_userns=$previous"
+            sudo sysctl -w "kernel.apparmor_restrict_unprivileged_userns=$previous" || restore_status=1
+            actual=$(sysctl -n kernel.apparmor_restrict_unprivileged_userns) || restore_status=1
+            if [[ "$actual" != "$previous" ]]; then
+              echo "User-namespace sysctl restoration differs: expected $previous; observed $actual" >&2
+              restore_status=1
+            fi
           fi
+          exit "$restore_status"
 
   # NOTE: `secrets` cannot be referenced from a job-level `if`. The opt-in is
   # therefore implemented by importing the secrets into a job-level `env` and
