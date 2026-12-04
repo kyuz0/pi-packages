@@ -62,6 +62,8 @@ jobs:
           POLICY
             sudo apparmor_parser -r "$RUNNER_TEMP/pi-security-tests.apparmor"
           fi
+      - name: Record the native host prerequisite controls
+        run: node scripts/check-native-host.mjs
       - name: Type check + tests (pinned)
         run: |
           echo "Pinned pi-subagents: $(node -p "require('./node_modules/pi-subagents/package.json').version")"
@@ -140,7 +142,7 @@ jobs:
         working-directory: factory
         run: |
           sudo apt-get update
-          sudo apt-get install -y podman
+          sudo apt-get install -y podman socat
           python -m pip install -e . playwright
           python -m playwright install --with-deps chromium
       - name: Build the exact source over the released consumer image
