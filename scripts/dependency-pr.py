@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
+import time
 
 BRANCH = 'codex/dependency-refresh'
 REPOSITORY = 'kyuz0/pi-packages'
@@ -105,6 +107,79 @@ def restore_artifact(directory, workflow):
     return receipt
 
 
+def matching_run(workflow, sha):
+    return (workflow.get('head_sha') == sha and workflow.get('head_branch') == BRANCH
+            and workflow.get('event') == 'workflow_dispatch'
+            and workflow.get('path') == '.github/workflows/' + WORKFLOW
+            and workflow.get('head_repository', {}).get('full_name') == REPOSITORY)
+
+
+def wait_for_checks(sha, *, run_id=None):
+    if run_id is None:
+        runs = api(f'actions/workflows/{WORKFLOW}/runs?head_sha={sha}&event=workflow_dispatch&per_page=100')['workflow_runs']
+        candidates = [row for row in runs if matching_run(row, sha)]
+        latest = max(candidates, key=lambda row: row['id']) if candidates else None
+        if latest and (latest['status'] != 'completed' or latest['conclusion'] == 'success'):
+            run_id = latest['id']
+        else:
+            # This API returns the dispatched run ID; never guess which later
+            # run belongs to this request or depend on a completion callback.
+            response = json.loads(run('gh', 'api', '--method', 'POST',
+                '-H', 'X-GitHub-Api-Version: 2026-03-10',
+                f'repos/{REPOSITORY}/actions/workflows/{WORKFLOW}/dispatches',
+                '-f', 'ref=' + BRANCH, '-F', 'inputs[model_gate]=false'))
+            run_id = response.get('workflow_run_id')
+            if type(run_id) is not int or run_id <= 0:
+                raise ValueError('GitHub workflow dispatch returned no valid workflow_run_id; the PR was not merged. Inspect the dispatch response before retrying.')
+    while True:
+        workflow = api(f'actions/runs/{run_id}')
+        if not matching_run(workflow, sha):
+            raise ValueError(f'Compatibility run {run_id} does not match {REPOSITORY} {BRANCH} at {sha}; the PR was not merged.')
+        if workflow['status'] == 'completed':
+            break
+        print(f'Waiting for compatibility run {run_id}: {workflow["status"]}', flush=True)
+        time.sleep(10)
+    if workflow['conclusion'] != 'success':
+        raise ValueError(f'Compatibility run {run_id} attempt {workflow["run_attempt"]} ended {workflow["conclusion"]}; inspect {workflow["html_url"]}. The PR was not merged.')
+    jobs = api(f'actions/runs/{run_id}/jobs?filter=latest&per_page=100')['jobs']
+    for name in ('Pinned suite', 'Packaged Pi and FrostPi consumer', 'Generate the trusted dependency update'):
+        selected = [job for job in jobs if job['name'] == name]
+        if (len(selected) != 1 or selected[0]['run_attempt'] != workflow['run_attempt']
+                or selected[0]['status'] != 'completed' or selected[0]['conclusion'] != 'success'):
+            raise ValueError(f'Compatibility run {run_id} attempt {workflow["run_attempt"]} has no successful {name}; the PR was not merged.')
+    return workflow
+
+
+def merged_candidate(sha):
+    closed = api(f'pulls?state=closed&head=kyuz0:{BRANCH}&base=main')
+    if any(pull.get('merged_at') and pull['head']['sha'] == sha for pull in closed):
+        print('The exact checked dependency candidate is already merged.')
+        return True
+    return False
+
+
+def merge_candidate(workflow, pulls):
+    if not workflow:
+        raise ValueError('Dependency merges require the dispatched update branch checks.')
+    # Compare against the full tree from the read-only trusted-main generator.
+    # This write runner never executes candidate scripts or lock compilers.
+    sha = workflow['head_sha']
+    if not pulls or pulls[0]['head']['sha'] != sha:
+        raise ValueError('The checked dependency commit no longer matches the open update PR; rerun its current head.')
+    run('git', 'fetch', 'origin', 'main', BRANCH)
+    run('git', 'merge-base', '--is-ancestor', 'origin/main', sha)
+    validate_metadata_changes(sha)
+    paths = [line[3:] for line in run('git', 'status', '--porcelain', '--untracked-files=no').splitlines()]
+    allowed(paths)
+    if run('git', 'write-tree') != run('git', 'rev-parse', sha + '^{tree}'):
+        raise ValueError('The candidate differs from the complete update regenerated from trusted main; refresh its branch and run the checks again.')
+    # No --admin, direct-main push or protection bypass. GitHub applies the
+    # repository's normal review and required-check rules to this exact head.
+    run('gh', 'pr', 'merge', str(pulls[0]['number']), '--repo', REPOSITORY,
+        '--merge', '--match-head-commit', sha)
+    run('gh', 'workflow', 'run', WORKFLOW, '--repo', REPOSITORY, '--ref', 'main')
+    return
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--generate', type=Path)
@@ -127,28 +202,14 @@ def main():
                 or workflow['head_branch'] not in ('main', BRANCH)):
             raise ValueError('Dependency publication requires a successful trusted-repository maintenance run.')
         args.merge = workflow['head_branch'] == BRANCH
+        if args.merge:
+            workflow = wait_for_checks(workflow['head_sha'], run_id=workflow['id'])
+            if merged_candidate(workflow['head_sha']):
+                return
         receipt = restore_artifact(args.artifact, workflow)
     pulls = api(f'pulls?state=open&head=kyuz0:{BRANCH}&base=main')
     if args.merge:
-        if not workflow:
-            raise ValueError('Dependency merges require the dispatched update branch checks.')
-        # This job checks out trusted main, never candidate scripts. Regenerate
-        # the expected update there before comparing its entire tree to the PR.
-        sha = workflow['head_sha']
-        if not pulls or pulls[0]['head']['sha'] != sha:
-            raise ValueError('The checked dependency commit no longer matches the open update PR; rerun its current head.')
-        run('git', 'fetch', 'origin', 'main', BRANCH)
-        run('git', 'merge-base', '--is-ancestor', 'origin/main', sha)
-        validate_metadata_changes(sha)
-        paths = [line[3:] for line in run('git', 'status', '--porcelain', '--untracked-files=no').splitlines()]
-        allowed(paths)
-        if run('git', 'write-tree') != run('git', 'rev-parse', sha + '^{tree}'):
-            raise ValueError('The candidate differs from the complete update regenerated from trusted main; refresh its branch and run the checks again.')
-        # No --admin, direct-main push or protection bypass. GitHub applies the
-        # repository's normal review and required-check rules to this exact head.
-        run('gh', 'pr', 'merge', str(pulls[0]['number']), '--repo', REPOSITORY,
-            '--merge', '--match-head-commit', sha)
-        run('gh', 'workflow', 'run', WORKFLOW, '--repo', REPOSITORY, '--ref', 'main')
+        merge_candidate(workflow, pulls)
         return
     if not workflow:
         raise ValueError('Run publication from the main-defined workflow_run job with its exact generated artifact.')
@@ -192,14 +253,22 @@ def main():
     else:
         print('Declared dependencies and resolved lock are unchanged.')
         return
-    # GITHUB_TOKEN pushes do not trigger push/pull_request checks. An explicit
-    # workflow dispatch does, so the bot PR cannot wait forever for absent CI.
-    runs = api(f'actions/workflows/{WORKFLOW}/runs?head_sha={sha}&event=workflow_dispatch&per_page=100')['workflow_runs']
-    # A green compatibility run is not proof its separate publisher succeeded.
-    # An open PR retries its exact head when no compatibility run is active.
-    if not any(row['status'] != 'completed' for row in runs):
-        run('gh', 'workflow', 'run', WORKFLOW, '--repo', REPOSITORY, '--ref', BRANCH)
-        print('Started the compatibility workflow for ' + sha)
+    # The bot-created PR may require workflow approval, and a dispatched run
+    # need not start a second publisher. This trusted owner finishes the merge.
+    workflow = wait_for_checks(sha)
+    if merged_candidate(sha):
+        return
+    run('git', 'fetch', 'origin', 'main')
+    # Discard only this ephemeral publisher's generated index/metadata. The
+    # candidate is data; never check out its scripts on the write runner.
+    run('git', 'reset', '--hard', 'origin/main')
+    run('git', 'switch', '--detach', 'origin/main')
+    with tempfile.TemporaryDirectory(prefix='checked-dependency-artifact-') as temporary:
+        run('gh', 'run', 'download', str(workflow['id']), '--repo', REPOSITORY,
+            '--name', 'trusted-dependency-update', '--dir', temporary)
+        restore_artifact(Path(temporary), workflow)
+        pulls = api(f'pulls?state=open&head=kyuz0:{BRANCH}&base=main')
+        merge_candidate(workflow, pulls)
 
 
 if __name__ == '__main__':

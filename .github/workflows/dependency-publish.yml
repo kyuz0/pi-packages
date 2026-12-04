@@ -39,7 +39,7 @@ jobs:
           path: ${{ runner.temp }}/dependency-update
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ github.token }}
-      - name: Publish only the exact generated metadata using trusted main code
+      - name: Publish, verify and merge the generated update using trusted main
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/dependency-pr.py --artifact "$RUNNER_TEMP/dependency-update"
