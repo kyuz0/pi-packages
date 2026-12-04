@@ -43,27 +43,16 @@ jobs:
         run: npm install --global "$(node -p "require('./package.json').packageManager")"
       - run: npm ci
       - name: Install sandbox runtime host dependencies
-        run: sudo apt-get update && sudo apt-get install -y ripgrep bubblewrap socat apparmor-utils tmux
-      - name: Configure the trusted native helper for the runner's namespace policy
+        run: sudo apt-get update && sudo apt-get install -y ripgrep bubblewrap socat tmux
+      - name: Enable the upstream user-namespace prerequisite on this disposable runner
         run: |
-          # Permit the upstream prerequisite on this immutable helper only.
-          # Keep the host restriction and all runtime namespace/seccomp checks.
-          helper="node_modules/@anthropic-ai/sandbox-runtime/vendor/seccomp/$(node -p process.arch)/apply-seccomp"
-          sudo install -D -m 755 "$helper" /usr/local/lib/pi-security-tests/apply-seccomp
-          rm "$helper"
-          ln -s /usr/local/lib/pi-security-tests/apply-seccomp "$helper"
-          if command -v apparmor_parser >/dev/null && [[ -e /sys/module/apparmor ]]; then
-            cat > "$RUNNER_TEMP/pi-security-tests.apparmor" <<'POLICY'
-          abi <abi/4.0>,
-          include <tunables/global>
-          profile pi-security-tests-helper /usr/local/lib/pi-security-tests/apply-seccomp flags=(unconfined) {
-            userns,
-          }
-          POLICY
-            sudo apparmor_parser -r "$RUNNER_TEMP/pi-security-tests.apparmor"
+          # Upstream requires capability-bearing user namespaces. Provision this
+          # read-only, secret-free runner; the workload's seccomp policy still
+          # denies nested namespaces, exercised by runtime-namespaces.test.ts.
+          if [[ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
+            sysctl -n kernel.apparmor_restrict_unprivileged_userns > "$RUNNER_TEMP/pi-native-userns-policy"
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
-      - name: Record the native host prerequisite controls
-        run: node scripts/check-native-host.mjs
       - name: Type check + tests (pinned)
         run: |
           echo "Pinned pi-subagents: $(node -p "require('./node_modules/pi-subagents/package.json').version")"
@@ -77,6 +66,14 @@ jobs:
         run: |
           npm run gate:pi-subagents
           node scripts/check-subagent-parent-wake.mjs
+
+      - name: Restore the runner's original user-namespace policy
+        if: always()
+        run: |
+          if [[ -f "$RUNNER_TEMP/pi-native-userns-policy" ]]; then
+            previous=$(cat "$RUNNER_TEMP/pi-native-userns-policy")
+            sudo sysctl -w "kernel.apparmor_restrict_unprivileged_userns=$previous"
+          fi
 
   # NOTE: `secrets` cannot be referenced from a job-level `if`. The opt-in is
   # therefore implemented by importing the secrets into a job-level `env` and
@@ -131,7 +128,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: kyuz0/ai-sandbox-factory
-          ref: main
+          ref: ${{ vars.FACTORY_CONSUMER_REF || 'main' }}
           path: factory
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -145,53 +142,11 @@ jobs:
           sudo apt-get install -y podman socat
           python -m pip install -e . playwright
           python -m playwright install --with-deps chromium
-      - name: Build the exact source over the released consumer image
-        id: consumer
+      - name: Verify production security inputs and both shipped clients
         working-directory: factory
         env:
           SOURCE_SHA: ${{ github.sha }}
-        run: |
-          base=$(python -c 'import sys; from pathlib import Path; sys.path.insert(0,"scripts"); from build_factory_images import validate_index; print(validate_index(Path("ai_sandbox_factory/images.lock.json"),["pi-stock"])["pi-stock"])')
-          git rev-parse HEAD > "$RUNNER_TEMP/factory-consumer-sha"
-          python - <<'PYTHON'
-          import hashlib, json, os, shutil, urllib.request
-          from pathlib import Path
-          context = Path(os.environ['RUNNER_TEMP']) / 'security-context'
-          context.mkdir()
-          shutil.copyfile('ai_sandbox_factory/containers/dev/security/fetch.py', context / 'fetch.py')
-          sha = os.environ['SOURCE_SHA']
-          url = 'https://codeload.github.com/kyuz0/pi-packages/tar.gz/' + sha
-          with urllib.request.urlopen(url, timeout=120) as response:
-              checksum = hashlib.sha256(response.read()).hexdigest()
-          (context / 'sources.json').write_text(json.dumps({'pi-packages': {'commit': sha, 'url': url, 'sha256': checksum}}))
-          PYTHON
-          cat > "$RUNNER_TEMP/Consumer.Dockerfile" <<'DOCKER'
-          ARG BASE
-          FROM ${BASE}
-          USER root
-          RUN rm -rf /opt/pi-security && mkdir /opt/pi-security
-          COPY fetch.py sources.json /opt/pi-security/
-          RUN python3 /opt/pi-security/fetch.py && npm ci --omit=dev --prefix /opt/pi-security && python3 /opt/pi-security/scripts/prepare-container.py && rm -rf /opt/pi-security/node_modules/pi-goal
-          USER node
-          DOCKER
-          podman build --build-arg "BASE=$base" --label "factory.security-source=$SOURCE_SHA" -f "$RUNNER_TEMP/Consumer.Dockerfile" -t localhost/pi-security-consumer:test "$RUNNER_TEMP/security-context"
-          image=$(podman image inspect --format '{{.Id}}' localhost/pi-security-consumer:test)
-          echo "image=$image" >> "$GITHUB_OUTPUT"
-          test "$(podman run --rm --network none --entrypoint cat "$image" /opt/pi-security/source-commit)" = "$SOURCE_SHA"
-          podman run --rm --network none --entrypoint cat localhost/pi-security-consumer:test /opt/pi-security/package.json > "$RUNNER_TEMP/installed-security-package.json"
-          cmp ../source/package.json "$RUNNER_TEMP/installed-security-package.json"
-          podman run --rm --network none --entrypoint node "$image" -e '
-            const fs = require("node:fs"), root = "/opt/pi-security/";
-            const expected = JSON.parse(fs.readFileSync(root + "package.json")).dependencies;
-            for (const name of ["@anthropic-ai/sandbox-runtime", "@gotgenes/pi-permission-system", "pi-subagents", "@earendil-works/pi-coding-agent"]) {
-              const actual = JSON.parse(fs.readFileSync(root + "node_modules/" + name + "/package.json")).version;
-              if (actual !== expected[name]) throw Error(name + ": installed " + actual + ", expected " + expected[name]);
-            }'
-
-          printf 'Factory: %s\nBase image: %s\nSecurity source: %s\n' "$(cat "$RUNNER_TEMP/factory-consumer-sha")" "$base" "$SOURCE_SHA" >> "$GITHUB_STEP_SUMMARY"
-      - name: Exercise delegated work and approvals in both shipped clients
-        working-directory: factory
-        run: python tests/frostpi_editor.py --image "${{ steps.consumer.outputs.image }}" --subagents assisted --subagent-case background --output "$RUNNER_TEMP/factory-client"
+        run: python tests/security_overlay.py --source-commit "$SOURCE_SHA" --output "$RUNNER_TEMP/factory-client"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

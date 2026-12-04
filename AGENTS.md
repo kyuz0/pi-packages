@@ -58,3 +58,10 @@ Factory consumer gate as well as source tests before updating its production pin
 When porting permission-chain code, preserve verified non-enumerable working-directory
 and cancellation metadata through narrowing copies. Test partial approvals with both
 reviewer and terminal delivery, cancellation, and exclusion of unrelated private metadata.
+
+Consumer checks must invoke Factory's maintained production-installer fixture.
+Do not recreate its security inputs with a partial COPY or a second installation
+sequence. Verify complete managed inputs and archive-bound package manifests
+before either client runs; stop on missing host/browser prerequisites or the
+first failed setup command. Read the actual tool response before attributing
+fixture failures to an upstream API or changing production agent roles.
