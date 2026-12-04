@@ -42,8 +42,19 @@ Tested production changes must land on `main` here before Factory is published
 with their pin. Temporary branches are permitted, but production dependencies
 must never remain available only from a branch.
 
-Use Node >=22.19 and npm 11. Install with `npm ci`; run `npm run check` and `npm test`. For a focused change: `npm run test --workspace=@erichll/pi-auto-review` (other package names are in their package.json). Tests live beside each package. Linux OS sandbox tests need bubblewrap, socat and ripgrep; report platform skips accurately. Fixtures are not live model tests.
+Use Node >=22.19 and the npm compiler selected in `package.json`. Install with `npm ci`; run `npm run check` and `npm test`. For a focused change: `npm run test --workspace=@erichll/pi-auto-review` (other package names are in their package.json). Tests live beside each package. Linux OS sandbox tests need bubblewrap, socat and ripgrep; report platform skips accurately. Fixtures are not live model tests.
 
-Do not use real credentials, transcripts or user containers in tests. Keep source and tests here, rather than patching copies in consumers. Local AI Sandboxes consumes a published commit and SHA-256-verified archive through its `containers/dev/security/sources.json`; update that pin and run its integration checks after publishing a runtime change. The standalone launcher is https://github.com/kyuz0/local-ai-sandboxes.
+Do not use real credentials, transcripts or user containers in tests. Keep source and tests here, rather than patching copies in consumers. AI Sandbox Factory consumes a published commit and SHA-256-verified archive through its `containers/dev/security/sources.json`; update that pin and run its integration checks after publishing a runtime change. The consumer is https://github.com/kyuz0/ai-sandbox-factory.
 
 Keep documentation public-facing, concise and about supported behavior. Inspect diffs for private state before committing. Do not publish npm packages unless explicitly requested.
+
+Dependency updates must cover root and workspace declarations, optional dependencies,
+compatible locked transitives, the declared compiler and matching native sources.
+Do not call an unchecked input current. Version-only automatic merges compare the
+complete candidate to an update regenerated from trusted main, using trusted-main
+scripts; no privileged job may execute candidate code. Preserve an identical
+pending commit, and test interrupted push/create/dispatch recovery. Run the packaged
+Factory consumer gate as well as source tests before updating its production pin.
+When porting permission-chain code, preserve verified non-enumerable working-directory
+and cancellation metadata through narrowing copies. Test partial approvals with both
+reviewer and terminal delivery, cancellation, and exclusion of unrelated private metadata.

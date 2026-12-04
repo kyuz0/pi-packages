@@ -6,3 +6,6 @@ coverage/
 packages/pi-auto-review/test/.tmp/
 packages/pi-sandbox/.tmp/
 
+
+__pycache__/
+/empty-mask

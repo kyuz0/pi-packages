@@ -1,7 +1,38 @@
+--- a/node_modules/pi-subagents/src/runs/background/async-execution.js
++++ b/node_modules/pi-subagents/src/runs/background/async-execution.js
+@@ -463,7 +463,9 @@
+         return { error: `Background children require the host npm package (${PI_CODING_AGENT_PACKAGE}) with its dependencies; ${piPackageRoot} does not provide ${hostPeerAliases.missing.join(", ")}.` };
+     }
+     fs.mkdirSync(TEMP_ROOT_DIR, { recursive: true });
+-    const cfgPath = getAsyncConfigPath(suffix);
++    const cfgPath = cfg.inheritedChildRuntime?.approvalOrigin
++        ? path.join("/home/node/.pi/agent/managed-approvals", path.basename(getAsyncConfigPath(suffix)))
++        : getAsyncConfigPath(suffix);
+     const runnerProcessInstanceId = randomUUID();
+     const hasRevivalLease = typeof cfg.revivalLease === "object";
+     const launchBarrierToken = hasRevivalLease ? undefined : runnerProcessInstanceId;
+@@ -1401,7 +1403,7 @@
+             ...(capabilityCeiling ? { capabilityCeiling } : {}),
+             piPackageRoot,
+             childSessionFactoryModule: childSessionFactoryModule(),
+-            inheritedChildRuntime: inheritedChildRuntime(ctx.childRuntime),
++            inheritedChildRuntime: inheritedChildRuntime(ctx.childRuntime, launchParentSessionId),
+             projectTrusted: ctx.projectTrusted,
+             worktreeSetupHook,
+             worktreeSetupHookTimeoutMs,
+@@ -2047,7 +2049,7 @@
+             piPackageRoot,
+             childSessionFactoryModule: childSessionFactoryModule(),
+             projectTrusted: ctx.projectTrusted,
+-            inheritedChildRuntime: inheritedChildRuntime(ctx.childRuntime),
++            inheritedChildRuntime: inheritedChildRuntime(ctx.childRuntime, launchParentSessionId),
+             worktreeSetupHook,
+             worktreeSetupHookTimeoutMs,
+             worktreeBaseDir,
 --- a/node_modules/pi-subagents/src/runs/shared/child-launch.js
 +++ b/node_modules/pi-subagents/src/runs/shared/child-launch.js
-@@ -16,11 +16,27 @@
- import { resolveRequiredChildExtensions } from "../../shared/required-child-extensions.js";
+@@ -17,11 +17,27 @@
+ import { DEFAULT_WAIT_TOOL_NAME, waitToolName } from "../../shared/wait-tool-name.js";
  /** Environment variable pi-mcp-adapter reads for the tools a child may expose. */
  export const MCP_DIRECT_TOOLS_ENV = "MCP_DIRECT_TOOLS";
 -export function inheritedChildRuntime(config) {
@@ -31,7 +62,7 @@
          ...(config.maxDepth !== undefined ? { maxDepth: config.maxDepth } : {}),
          ...(config.nestedRoute ? { nestedRoute: config.nestedRoute } : {}),
          ...(config.nestedParent ? { nestedParent: config.nestedParent } : {}),
-@@ -141,7 +157,13 @@
+@@ -147,7 +163,13 @@
      let structuredCalled = false;
      let structuredAcceptanceProvided = false;
      const structuredTerminalState = { captured: false };
@@ -45,57 +76,26 @@
          cwd: input.cwd,
          ...(input.runId ? { runId: input.runId } : {}),
          agent: input.childAgentName,
---- a/node_modules/pi-subagents/src/runs/background/async-execution.js
-+++ b/node_modules/pi-subagents/src/runs/background/async-execution.js
-@@ -431,7 +431,9 @@
-         return { error: `Background children require the host npm package (${PI_CODING_AGENT_PACKAGE}) with its dependencies; ${piPackageRoot} does not provide ${hostPeerAliases.missing.join(", ")}.` };
-     }
-     fs.mkdirSync(TEMP_ROOT_DIR, { recursive: true });
--    const cfgPath = getAsyncConfigPath(suffix);
-+    const cfgPath = cfg.inheritedChildRuntime?.approvalOrigin
-+        ? path.join("/home/node/.pi/agent/managed-approvals", path.basename(getAsyncConfigPath(suffix)))
-+        : getAsyncConfigPath(suffix);
-     const runnerProcessInstanceId = randomUUID();
-     const hasRevivalLease = typeof cfg.revivalLease === "object";
-     const launchBarrierToken = hasRevivalLease ? undefined : runnerProcessInstanceId;
-@@ -1361,7 +1363,7 @@
-             ...(capabilityCeiling ? { capabilityCeiling } : {}),
-             piPackageRoot,
-             childSessionFactoryModule: childSessionFactoryModule(),
--            inheritedChildRuntime: inheritedChildRuntime(ctx.childRuntime),
-+            inheritedChildRuntime: inheritedChildRuntime(ctx.childRuntime, launchParentSessionId),
-             projectTrusted: ctx.projectTrusted,
-             worktreeSetupHook,
-             worktreeSetupHookTimeoutMs,
-@@ -1984,7 +1986,7 @@
-             piPackageRoot,
-             childSessionFactoryModule: childSessionFactoryModule(),
-             projectTrusted: ctx.projectTrusted,
--            inheritedChildRuntime: inheritedChildRuntime(ctx.childRuntime),
-+            inheritedChildRuntime: inheritedChildRuntime(ctx.childRuntime, launchParentSessionId),
-             worktreeSetupHook,
-             worktreeSetupHookTimeoutMs,
-             worktreeBaseDir,
 --- a/node_modules/pi-subagents/src/runs/shared/child-session.js
 +++ b/node_modules/pi-subagents/src/runs/shared/child-session.js
-@@ -367,6 +367,8 @@
-                 ...(launch.systemPrompt !== undefined ? { systemPrompt: launch.systemPrompt } : {}),
-                 ...(launch.appendSystemPrompt !== undefined ? { appendSystemPrompt: [launch.appendSystemPrompt] } : {}),
-             });
-+            const childKey = Symbol.for("pi-subagents:approval-child-sessions");
-+            const children = globalThis[childKey] ??= new Map();
+@@ -477,6 +477,8 @@
              // pi's own hosts emit `session_shutdown` before disposing a session so the
              // extensions loaded into it (ambient extensions included) release their
              // watchers, servers, and timers. Do the same, then dispose.
-@@ -382,6 +384,7 @@
++            const childKey = Symbol.for("pi-subagents:approval-child-sessions");
++            const children = globalThis[childKey] ??= new Map();
+             const shutdownSession = async (session) => {
+                 try {
+                     await commands?.shutdown();
+@@ -493,6 +495,7 @@
                      launch.onExtensionError?.({ extensionPath: "<session>", event: "session_shutdown", error });
                  }
                  finally {
 +                    children.delete(session.sessionId);
-                     session.dispose();
+                     disposeChildSession(session);
                  }
              };
-@@ -440,6 +443,16 @@
+@@ -558,6 +561,16 @@
                      settingsManager,
                      sessionStartEvent: { type: "session_start", reason: "startup" },
                  });
@@ -112,11 +112,11 @@
                  pinChildCacheRetention(session.agent);
                  // Pi reports handler failures through onError instead of throwing, so required startup failures must be collected here.
                  const requiredStartupErrors = [];
-@@ -455,6 +468,7 @@
+@@ -574,6 +587,7 @@
                      });
                  }
                  catch (error) {
 +                    children.delete(session.sessionId);
-                     session.dispose();
+                     disposeChildSession(session);
                      throw error;
                  }

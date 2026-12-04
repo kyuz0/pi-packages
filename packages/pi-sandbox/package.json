@@ -50,7 +50,7 @@
     "test": "node --experimental-strip-types --test test/*.test.ts test/*.test.mjs"
   },
   "dependencies": {
-    "@anthropic-ai/sandbox-runtime": "0.0.79",
+    "@anthropic-ai/sandbox-runtime": "0.0.83",
     "@erichll/pi-auto-review": "^0.26.0",
     "jiti": "2.7.0"
   },
@@ -65,11 +65,11 @@
     }
   },
   "devDependencies": {
-    "@earendil-works/pi-ai": "^1.2.0",
-    "@earendil-works/pi-coding-agent": "^1.2.0",
-    "@types/node": "^26.6.5",
-    "pi-subagents": "^0.78.0",
-    "typebox": "^1.3.37",
+    "@earendil-works/pi-ai": "^1.8.0",
+    "@earendil-works/pi-coding-agent": "^1.8.0",
+    "@types/node": "^26.6.11",
+    "pi-subagents": "^0.90.0",
+    "typebox": "^1.4.7",
     "typescript": "^7.0.2"
   }
 }

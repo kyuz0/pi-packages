@@ -8,7 +8,7 @@
  import { shortenPath } from "../shared/formatters.js";
  import { canRenderComponents } from "../shared/extension-context.js";
  import { listAsyncRuns, formatAsyncRunProgressLabel } from "../runs/background/async-status.js";
-@@ -144,6 +145,7 @@
+@@ -145,6 +146,7 @@
      return {
          kind: "async",
          id: run.id,
@@ -16,7 +16,7 @@
          label: `${run.id} · ${run.mode} · ${progress}`,
          detail: `${run.state} · ${cwd}`,
          actionLabel: "stop async run",
-@@ -166,13 +168,12 @@
+@@ -167,13 +169,12 @@
          return [];
      }
  }
@@ -35,7 +35,7 @@
  }
  function stopFallbackText(targets) {
      if (targets.length === 0)
-@@ -192,6 +193,40 @@
+@@ -193,6 +194,40 @@
      if (ids.length < 2)
          return targets;
      return [{ kind: "all", ids, label: `${ids.length} async runs`, detail: ids.join(", "), actionLabel: "stop all" }, ...targets];
@@ -76,7 +76,7 @@
  }
  function selectForegroundDetachControl(state, requested) {
      const controls = [...state.foregroundControls.values()];
-@@ -741,9 +776,9 @@
+@@ -742,9 +777,9 @@
              handler: async (ctx) => detachForegroundRun("", ctx),
          });
      }
@@ -88,7 +88,7 @@
              const [id, childId, ...extra] = args.trim().split(/\s+/).filter(Boolean);
              if (extra.length > 0) {
                  sendSlashText(pi, "Usage: /subagents-stop [run-id] [child-id]");
-@@ -755,22 +790,26 @@
+@@ -756,22 +791,26 @@
              }
              let targets;
              try {
@@ -121,7 +121,7 @@
              if (!result?.confirmed || !result.target)
                  return;
              if (result.target.kind === "all") {
-@@ -783,6 +822,14 @@
+@@ -784,6 +823,14 @@
                  return;
              }
              await runCommand(ctx, { action: "stop", id: result.target.id });

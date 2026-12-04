@@ -279,7 +279,7 @@ async function runModelProbe(options: {
 
 const packageRoot = resolve("node_modules/pi-subagents");
 const entry = fileURLToPath(import.meta.resolve("pi-subagents"));
-assert.equal(dirname(entry), packageRoot, "pi-subagents must resolve from the workspace pin");
+assert.ok([join(packageRoot, "index.js"), join(packageRoot, "bundle/index.js")].includes(entry), "pi-subagents must resolve from the workspace pin");
 const packageJson = JSON.parse(await readFile(join(packageRoot, "package.json"), "utf8")) as {
   version?: string;
   exports?: Record<string, unknown>;

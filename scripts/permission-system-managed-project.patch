@@ -1,13 +1,20 @@
 --- a/node_modules/@gotgenes/pi-permission-system/src/config/policy-loader.ts
 +++ b/node_modules/@gotgenes/pi-permission-system/src/config/policy-loader.ts
-@@ -175,8 +175,8 @@
-     this.globalConfigPath =
-       options.globalConfigPath ?? defaultGlobalConfigPath();
-     this.agentsDir = options.agentsDir ?? defaultAgentsDir();
--    this.projectGlobalConfigPath = options.projectGlobalConfigPath ?? null;
--    this.projectAgentsDir = options.projectAgentsDir ?? null;
-+    this.projectGlobalConfigPath = process.env.PI_SANDBOX_CONTAINER === "1" ? null : options.projectGlobalConfigPath ?? null;
-+    this.projectAgentsDir = process.env.PI_SANDBOX_CONTAINER === "1" ? null : options.projectAgentsDir ?? null;
-     this.globalMcpConfigPath =
-       options.globalMcpConfigPath ?? defaultGlobalMcpConfigPath();
-     this.projectMcpConfigPath = options.projectMcpConfigPath ?? null;
+@@ -169,7 +169,7 @@
+   constructor(options: PolicyLoaderOptions = {}) {
+     const configFiles = options.configFiles ?? new ConfigFileReader();
+     const globalPath = options.globalConfigPath ?? defaultGlobalConfigPath();
+-    const projectPath = options.projectGlobalConfigPath ?? null;
++    const projectPath = process.env.PI_SANDBOX_CONTAINER === "1" ? null : options.projectGlobalConfigPath ?? null;
+     // Global is the lowest precedence, so nothing more permissive is
+     // inherited beneath it: an invalid global file does not floor. Each
+     // machine-local file sits beside its scope's `config.json`, read after it.
+@@ -195,7 +195,7 @@
+       ),
+       new AgentFileScopeSource(
+         "project-agent",
+-        options.projectAgentsDir ?? null,
++        process.env.PI_SANDBOX_CONTAINER === "1" ? null : options.projectAgentsDir ?? null,
+         true,
+       ),
+     ];

@@ -377,7 +377,7 @@ function harness(
       assert.ok(registered, "pi-auto-review registered through the service");
       let terminalCalls = 0;
       const chain = composeAuthorizerChain(
-        [{ authorize: encloseInDelegationEnvelope(registered) }],
+        [{ name: "pi-auto-review", authorize: encloseInDelegationEnvelope("pi-auto-review", registered) }],
         {
           async authorize(details) {
             terminalCalls++;

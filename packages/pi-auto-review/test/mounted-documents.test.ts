@@ -1,18 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {cpSync, mkdtempSync, rmSync, symlinkSync} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {cpSync, mkdtempSync, rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {spawnSync} from 'node:child_process';
 
 test('unknown shell commands can use granted read-only document mounts without granting writes', async t => {
   const root = fileURLToPath(new URL('../../../', import.meta.url));
-  const scratch = mkdtempSync(join(tmpdir(), 'mounted-documents-'));
+  const scratch = mkdtempSync(join(root, 'node_modules', '.mounted-documents-'));
   t.after(() => rmSync(scratch, {recursive: true, force: true}));
   const dependency = join(scratch, 'node_modules/@gotgenes/pi-permission-system');
   cpSync(join(root, 'node_modules/@gotgenes/pi-permission-system'), dependency, {recursive: true});
-  symlinkSync(join(root, 'node_modules'), join(dependency, 'node_modules'), 'dir');
   const patch = spawnSync('git', ['apply', join(root, 'scripts/permission-system-read-only-mounts.patch'),
     join(root, 'scripts/permission-system-managed-project.patch')],
     {cwd: scratch, encoding: 'utf8'});
@@ -26,14 +24,15 @@ test('unknown shell commands can use granted read-only document mounts without g
     projectGlobalConfigPath: join(scratch, 'project.json'), projectAgentsDir: join(scratch, 'project-agents')};
   try {
     process.env.PI_SANDBOX_CONTAINER = '1';
-    const managed = new FilePolicyLoader(options).getResolvedPolicyPaths();
-    assert.equal(managed.globalConfigPath, options.globalConfigPath);
-    assert.equal(managed.projectConfigPath, null);
-    assert.equal(managed.projectAgentsDir, null);
+    const managed = Object.fromEntries(new FilePolicyLoader(options).getResolvedPolicyPaths().map(({name, path}: {name: string; path: string | null}) => [name, path]));
+    assert.equal(managed.global, options.globalConfigPath);
+    assert.equal(managed.project, null);
+    assert.equal(managed["project-local"], null);
+    assert.equal(managed["project-agent"], null);
     delete process.env.PI_SANDBOX_CONTAINER;
-    const ordinary = new FilePolicyLoader(options).getResolvedPolicyPaths();
-    assert.equal(ordinary.projectConfigPath, options.projectGlobalConfigPath);
-    assert.equal(ordinary.projectAgentsDir, options.projectAgentsDir);
+    const ordinary = Object.fromEntries(new FilePolicyLoader(options).getResolvedPolicyPaths().map(({name, path}: {name: string; path: string | null}) => [name, path]));
+    assert.equal(ordinary.project, options.projectGlobalConfigPath);
+    assert.equal(ordinary["project-agent"], options.projectAgentsDir);
   } finally {
     if (originalContainer === undefined) delete process.env.PI_SANDBOX_CONTAINER;
     else process.env.PI_SANDBOX_CONTAINER = originalContainer;
