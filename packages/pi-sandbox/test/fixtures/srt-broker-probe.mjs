@@ -4,7 +4,7 @@
 process.on("message", (message) => {
   if (message?.type !== "init") return;
   const { allowRead, allowWrite } = message.runtimeConfig.filesystem;
-  process.stdout.write(
+  process.stdout.end(
     JSON.stringify({
       allowWrite,
       allowRead,
@@ -15,7 +15,6 @@ process.on("message", (message) => {
       network: message.runtimeConfig.network,
       tmpdirEnv: process.env.PI_SANDBOX_TMPDIR ?? "",
       sandboxRuntimeTmpdirEnv: process.env.CLAUDE_CODE_TMPDIR ?? "",
-    }),
+    }), () => { process.exitCode = 0; if (process.connected) process.disconnect(); },
   );
-  setTimeout(() => process.exit(0), 10);
 });
