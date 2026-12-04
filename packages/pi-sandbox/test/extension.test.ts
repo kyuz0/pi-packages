@@ -398,8 +398,9 @@ tmuxTest("preflight host backend reaches an isolated tmux socket", async () => {
 
   try {
     await execute(
-      `tmux -L ${socket} new-session -d -s smoke 'printf host-ipc-ok; sleep 30'`,
+      `tmux -L ${socket} new-session -d -s smoke 'printf host-ipc-ok; tmux -L ${socket} wait-for -S ready; tmux -L ${socket} wait-for hold'`,
     );
+    await execute(`tmux -L ${socket} wait-for ready`);
     assert.match(
       await execute(`tmux -L ${socket} list-sessions`),
       /smoke:/,
@@ -408,9 +409,9 @@ tmuxTest("preflight host backend reaches an isolated tmux socket", async () => {
       await execute(`tmux -L ${socket} capture-pane -p -t smoke:0.0`),
       /host-ipc-ok/,
     );
-    assert.equal(approvals, 3);
-    assert.match(approvalPrompts[1] ?? "", /tmux .* list-sessions/);
-    assert.match(approvalPrompts[2] ?? "", /tmux .* capture-pane/);
+    assert.equal(approvals, 4);
+    assert.match(approvalPrompts[2] ?? "", /tmux .* list-sessions/);
+    assert.match(approvalPrompts[3] ?? "", /tmux .* capture-pane/);
   } finally {
     if (previousMode === undefined) delete process.env.SANDBOX_APPROVAL_MODE; else process.env.SANDBOX_APPROVAL_MODE = previousMode;
     spawnSync("tmux", ["-L", socket, "kill-server"]);

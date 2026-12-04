@@ -285,7 +285,7 @@ rpcTest("Sandbox Runtime supports a persistent direct invocation", async () => {
         return "deny";
       },
     });
-    assert.equal(result.exitCode, 0);
+    assert.equal(result.exitCode, 0, output);
     assert.equal(output, "rpc-ok");
   } finally {
     rmSync(workspace, { recursive: true, force: true });

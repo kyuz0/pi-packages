@@ -118,9 +118,15 @@ with remote('sandbox-runtime') as source, tempfile.TemporaryDirectory() as tmp:
         machine = platform.machine()
         arch = {'x86_64': 'x64', 'aarch64': 'arm64'}[machine]
         subprocess.run(['gcc', '-static', '-O2', '-o', str(build / 'generate'), str(build / 'seccomp-unix-block.c'), '-lseccomp'], check=True)
-        subprocess.run([str(build / 'generate'), str(build / 'filter.bpf'), machine], check=True)
-        data = (build / 'filter.bpf').read_bytes()
-        (build / 'unix-block-bpf.h').write_text('static const unsigned char unix_block_bpf[] = {' + ','.join(str(b) for b in data) + '};\n')
+        # Match upstream's build: the helper stacks Unix-socket and namespace
+        # filters. Neither filter may disappear when rebuilding for a container.
+        arrays = []
+        for rules, symbol in (('unix', 'unix_block_bpf'), ('namespaces', 'namespace_block_bpf')):
+            target = build / (rules + '.bpf')
+            subprocess.run([str(build / 'generate'), str(target), machine, rules], check=True)
+            data = target.read_bytes()
+            arrays.append('static const unsigned char ' + symbol + '[] = {' + ','.join(str(b) for b in data) + '};\n')
+        (build / 'unix-block-bpf.h').write_text(''.join(arrays))
         output = modules / '@anthropic-ai/sandbox-runtime/vendor/seccomp' / arch / 'apply-seccomp'
         subprocess.run(['gcc', '-static', '-O2', '-Wall', '-Wextra', '-I', tmp, '-o', str(output), str(path)], check=True)
         subprocess.run(['strip', str(output)], check=True)
