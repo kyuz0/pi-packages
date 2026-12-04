@@ -83,6 +83,12 @@ replace('@gotgenes/pi-permission-system/src/config/config-paths.ts',
 replace('@gotgenes/pi-permission-system/src/config/config-loader.ts',
         'const includeProjectScope = options.includeProjectScope !== false;',
         'const includeProjectScope = process.env.PI_SANDBOX_CONTAINER !== "1" && options.includeProjectScope !== false;')
+# Upstream auto-approval is session-scoped. Honor Factory's host-selected Off
+# mode at that existing entry point; explicit denies and inner boundaries stay.
+replace('@gotgenes/pi-permission-system/src/index.ts',
+        '() => pi.getFlag(AUTO_APPROVE_FLAG) === true,',
+        '() => pi.getFlag(AUTO_APPROVE_FLAG) === true || '
+        '(process.env.PI_SANDBOX_CONTAINER === "1" && process.env.SANDBOX_APPROVAL_MODE === "off"),')
 # Keep reviewer refusals in the normal permission queue. Only the managed
 # assisted mode may ask for one-time consent to a valid reviewer verdict.
 for patch in ('permission-system-review.patch', 'permission-system-copy.patch', 'permission-system-read-only-mounts.patch', 'permission-system-managed-project.patch',
