@@ -15,7 +15,7 @@
     "sandbox",
     "security"
   ],
-  "packageManager": "npm@11.12.1",
+  "packageManager": "npm@12.2.3",
   "engines": {
     "node": ">=22"
   },
