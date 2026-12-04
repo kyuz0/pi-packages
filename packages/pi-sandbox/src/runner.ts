@@ -261,7 +261,9 @@ export async function runSandboxedCommand(
 
     const exitCode = await new Promise<number | null>((resolve, reject) => {
       child.once("error", reject);
-      child.once("exit", resolve);
+      // Process exit can precede the final pipe data. Callers parse complete
+      // structured stdout and retain stderr, so completion owns both streams.
+      child.once("close", resolve);
     });
     if (options.signal?.aborted) throw new Error("aborted");
     if (timedOut) throw new Error(`timeout:${options.timeout}`);

@@ -6,6 +6,7 @@ import { validatePublicHostname } from "./network-policy.mjs";
 
 const pendingNetwork = new Map();
 let target;
+let intentionalDisconnect = false;
 
 process.on("message", (message) => {
   if (!isNetworkResponse(message)) return;
@@ -16,7 +17,16 @@ process.on("message", (message) => {
 });
 
 process.once("disconnect", () => {
-  if (target?.pid !== undefined) {
+  if (intentionalDisconnect) return;
+  // The runner makes this broker a process-group leader. On owner loss, stop
+  // this live group, including descendants still holding the output pipes.
+  try {
+    process.kill(-process.pid, "SIGKILL");
+    return;
+  } catch {
+    // Retain direct-child cleanup if invoked without the runner's own group.
+  }
+  if (target?.pid !== undefined && target.exitCode === null && target.signalCode === null) {
     try {
       process.kill(target.pid, "SIGKILL");
     } catch {
@@ -102,14 +112,15 @@ async function main() {
 
   const exitCode = await new Promise((resolve, reject) => {
     target.once("error", reject);
-    target.once("exit", resolve);
+    target.once("close", resolve);
   });
   SandboxManager.cleanupAfterCommand();
   await SandboxManager.reset();
   process.exitCode = exitCode ?? 1;
   process.stdin.unpipe();
   process.stdin.pause();
-  process.disconnect();
+  intentionalDisconnect = true;
+  if (process.connected) process.disconnect();
 }
 
 main().catch(async (error) => {
@@ -126,5 +137,6 @@ main().catch(async (error) => {
   process.exitCode = 1;
   process.stdin.unpipe();
   process.stdin.pause();
+  intentionalDisconnect = true;
   if (process.connected) process.disconnect();
 });

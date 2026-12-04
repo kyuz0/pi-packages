@@ -65,3 +65,10 @@ sequence. Verify complete managed inputs and archive-bound package manifests
 before either client runs; stop on missing host/browser prerequisites or the
 first failed setup command. Read the actual tool response before attributing
 fixture failures to an upstream API or changing production agent roles.
+
+Process completion must include drained stdout and stderr. Wait for a child's
+close event before parsing its result or removing owned command resources;
+exit alone can precede trailing pipe data. Force exit before final Unicode
+output and diagnostics in tests, including cancellation while a descendant
+holds the pipe open. Fixture writers must flush through stream callbacks,
+without immediate process.exit or a delay used as a substitute for draining.

@@ -3,7 +3,9 @@ import { matchesDomainPatternWithPort } from "../../../../node_modules/@anthropi
 
 let target;
 
-process.once("disconnect", () => target?.kill("SIGKILL"));
+process.once("disconnect", () => {
+  if (target && target.exitCode === null && target.signalCode === null) target.kill("SIGKILL");
+});
 process.on("message", (message) => {
   if (message?.type === "network-response") {
     if (message.action !== "allow") {
@@ -64,7 +66,7 @@ function start(message) {
     process.stderr.write(`${error.message}\n`);
     process.exitCode = 1;
   });
-  target.once("exit", (code) => {
+  target.once("close", (code) => {
     process.exitCode = code ?? 1;
     process.stdin.unpipe();
     process.stdin.pause();
