@@ -115,6 +115,7 @@ def matching_run(workflow, sha):
 
 
 def wait_for_checks(sha, *, run_id=None):
+    visibility_deadline = None
     if run_id is None:
         runs = api(f'actions/workflows/{WORKFLOW}/runs?head_sha={sha}&event=workflow_dispatch&per_page=100')['workflow_runs']
         candidates = [row for row in runs if matching_run(row, sha)]
@@ -131,8 +132,23 @@ def wait_for_checks(sha, *, run_id=None):
             run_id = response.get('workflow_run_id')
             if type(run_id) is not int or run_id <= 0:
                 raise ValueError('GitHub workflow dispatch returned no valid workflow_run_id; the PR was not merged. Inspect the dispatch response before retrying.')
+            # The returned ID can precede visibility in the run-read endpoint.
+            # Wait only for this new ID; never dispatch a replacement run.
+            visibility_deadline = time.monotonic() + 120
     while True:
-        workflow = api(f'actions/runs/{run_id}')
+        try:
+            workflow = api(f'actions/runs/{run_id}')
+        except subprocess.CalledProcessError as error:
+            try:
+                missing = json.loads(error.output).get('status') == '404'
+            except (ValueError, TypeError, AttributeError):
+                missing = False
+            if visibility_deadline is None or not missing or time.monotonic() >= visibility_deadline:
+                raise
+            print(f'Waiting for dispatched compatibility run {run_id} to become visible (HTTP 404).', flush=True)
+            time.sleep(10)
+            continue
+        visibility_deadline = None
         if not matching_run(workflow, sha):
             raise ValueError(f'Compatibility run {run_id} does not match {REPOSITORY} {BRANCH} at {sha}; the PR was not merged.')
         if workflow['status'] == 'completed':
