@@ -297,6 +297,42 @@ class CompatibilityReceiptTests(unittest.TestCase):
         self.assertEqual(run.call_args.args[:4], ('gh', 'api', '--method', 'POST'))
         sleep.assert_called_once_with(10)
 
+    def test_new_dispatched_run_can_be_temporarily_invisible_without_another_dispatch(self):
+        missing = subprocess.CalledProcessError(1, ['gh', 'api', 'actions/runs/777'],
+                                                output=json.dumps({'message': 'Not Found', 'status': '404'}))
+        responses = [{'workflow_runs': []}, missing,
+                     dict(self.checked, status='queued', conclusion=None), self.checked, {'jobs': self.jobs}]
+        with patch.object(promotion, 'api', side_effect=responses) as api, \
+             patch.object(promotion, 'run', return_value=json.dumps({'workflow_run_id': 777})) as run, \
+             patch.object(promotion.time, 'monotonic', return_value=10), \
+             patch.object(promotion.time, 'sleep') as sleep:
+            result = promotion.wait_for_checks(self.sha)
+        self.assertEqual(result, self.checked)
+        self.assertEqual([call.args[0] for call in api.call_args_list][1:4], ['actions/runs/777'] * 3)
+        run.assert_called_once()
+        self.assertEqual([call.args for call in sleep.call_args_list], [(10,), (10,)])
+
+    def test_visibility_wait_preserves_expired_auth_transport_and_later_errors(self):
+        def error(status):
+            return subprocess.CalledProcessError(1, ['gh', 'api', 'actions/runs/777'],
+                output=json.dumps({'message': 'Synthetic API diagnostic', 'status': status}) if status else 'transport diagnostic')
+        cases = [('expired', error('404'), [0, 120], [], None),
+                 ('forbidden', error('403'), [0], [], None),
+                 ('transport', error(None), [0], [], None),
+                 ('after-visible', error('404'), [0], [dict(self.checked, status='queued', conclusion=None)], None),
+                 ('existing-id', error('404'), [], [], 777)]
+        for name, failure, times, visible, run_id in cases:
+            responses = ([] if run_id else [{'workflow_runs': []}]) + visible + [failure]
+            with self.subTest(case=name), patch.object(promotion, 'api', side_effect=responses), \
+                 patch.object(promotion, 'run', return_value=json.dumps({'workflow_run_id': 777})) as run, \
+                 patch.object(promotion.time, 'monotonic', side_effect=times), \
+                 patch.object(promotion.time, 'sleep') as sleep, \
+                 self.assertRaises(subprocess.CalledProcessError) as caught:
+                promotion.wait_for_checks(self.sha, run_id=run_id)
+            self.assertIs(caught.exception, failure)
+            self.assertEqual(run.call_count, 0 if run_id else 1)
+            self.assertEqual(sleep.call_count, len(visible))
+
     def test_missing_failed_skipped_or_old_attempt_gate_cannot_merge(self):
         for mode in ('missing', 'failure', 'skipped', 'old', 'duplicate'):
             jobs = [dict(job) for job in self.jobs]
