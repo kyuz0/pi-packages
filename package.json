@@ -35,17 +35,17 @@
     "gate:pi-subagents": "node --experimental-strip-types scripts/pi-subagents-compat-gate.ts"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "jiti": "^2.7.0",
     "typescript": "^7.0.2"
   },
   "dependencies": {
     "@anthropic-ai/sandbox-runtime": "0.0.83",
-    "@earendil-works/pi-ai": "1.8.0",
-    "@earendil-works/pi-coding-agent": "1.8.0",
-    "@gotgenes/pi-permission-system": "47.0.0",
-    "@mariozechner/pi-coding-agent": "npm:@earendil-works/pi-coding-agent@1.8.0",
-    "@mariozechner/pi-tui": "npm:@earendil-works/pi-tui@1.8.0",
+    "@earendil-works/pi-ai": "1.9.0",
+    "@earendil-works/pi-coding-agent": "1.9.0",
+    "@gotgenes/pi-permission-system": "49.0.0",
+    "@mariozechner/pi-coding-agent": "npm:@earendil-works/pi-coding-agent@1.9.0",
+    "@mariozechner/pi-tui": "npm:@earendil-works/pi-tui@1.9.0",
     "jiti": "2.7.0",
     "pi-goal": "0.1.7",
     "pi-schedule-prompt": "0.5.1",
