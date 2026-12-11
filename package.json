@@ -43,7 +43,7 @@
     "@anthropic-ai/sandbox-runtime": "0.0.83",
     "@earendil-works/pi-ai": "1.9.1",
     "@earendil-works/pi-coding-agent": "1.9.1",
-    "@gotgenes/pi-permission-system": "49.0.0",
+    "@gotgenes/pi-permission-system": "50.0.0",
     "@mariozechner/pi-coding-agent": "npm:@earendil-works/pi-coding-agent@1.9.1",
     "@mariozechner/pi-tui": "npm:@earendil-works/pi-tui@1.9.1",
     "jiti": "2.7.0",
