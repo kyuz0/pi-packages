@@ -1,3 +1,4 @@
+import { closeSync, openSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -78,6 +79,33 @@ async function askNetwork(hostname, port) {
   });
 }
 
+// Each command has a separate broker. On Linux, planning a bind can see
+// another broker's temporary mount point just before that broker removes it.
+// Coordinate setup and cleanup on the installed broker inode, outside the
+// workspace. The lock descriptor never enters the sandbox.
+const coordinateMounts = process.platform === "linux" && process.env.PI_SANDBOX_CONTAINER === "1";
+let mountLock;
+async function lockMounts() {
+  if (!coordinateMounts || mountLock !== undefined) return;
+  const fd = openSync(new URL(import.meta.url), "r");
+  try {
+    const flock = spawn("/usr/bin/flock", ["--exclusive", "3"], {
+      stdio: ["ignore", "ignore", "inherit", fd],
+    });
+    const [code] = await once(flock, "close");
+    if (code !== 0) throw new Error("Could not coordinate sandbox mount setup");
+    mountLock = fd;
+  } catch (error) {
+    closeSync(fd);
+    throw error;
+  }
+}
+
+function unlockMounts() {
+  if (mountLock !== undefined) closeSync(mountLock);
+  mountLock = undefined;
+}
+
 async function main() {
   const [message] = await once(process, "message");
   if (!isInitMessage(message)) {
@@ -90,7 +118,11 @@ async function main() {
     false,
   );
 
-  const command = message.invocation.map(shellQuote).join(" ");
+  await lockMounts();
+  // Signal from inside the mounted namespace before the requested command.
+  // Close the private pipe before exec. No application bytes are intercepted.
+  const ready = coordinateMounts ? "printf 1 >&3 && exec 3>&- && " : "";
+  const command = ready + message.invocation.map(shellQuote).join(" ");
   const wrapped = await SandboxManager.wrapWithSandboxArgv(
     command,
     "/bin/bash",
@@ -104,8 +136,9 @@ async function main() {
     env: workerTempDir
       ? { ...wrapped.env, TMPDIR: workerTempDir, TMP: workerTempDir, TEMP: workerTempDir }
       : wrapped.env,
-    stdio: ["pipe", "pipe", "pipe"],
+    stdio: coordinateMounts ? ["pipe", "pipe", "pipe", "pipe"] : ["pipe", "pipe", "pipe"],
   });
+  if (coordinateMounts) target.stdio[3].once("data", unlockMounts);
   process.stdin.pipe(target.stdin);
   target.stdout.pipe(process.stdout);
   target.stderr.pipe(process.stderr);
@@ -114,8 +147,11 @@ async function main() {
     target.once("error", reject);
     target.once("close", resolve);
   });
+  // If setup failed, we still hold the original lock. Never replay commands.
+  await lockMounts();
   SandboxManager.cleanupAfterCommand();
   await SandboxManager.reset();
+  unlockMounts();
   process.exitCode = exitCode ?? 1;
   process.stdin.unpipe();
   process.stdin.pause();
@@ -130,9 +166,12 @@ main().catch(async (error) => {
     }\n`,
   );
   try {
+    await lockMounts();
     await SandboxManager.reset();
   } catch {
     // Best-effort cleanup after initialization failures.
+  } finally {
+    unlockMounts();
   }
   process.exitCode = 1;
   process.stdin.unpipe();
