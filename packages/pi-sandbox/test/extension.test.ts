@@ -12,6 +12,7 @@ import type {
   ExtensionToolContext,
   ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
+import { resolveCurrentSubagentCapabilityCeiling } from "pi-subagents/capability-ceiling";
 import { registerPiSandbox } from "../src/index.ts";
 import { ProcessBackedSubagentManager } from "../src/subagent.ts";
 
@@ -566,6 +567,8 @@ test("session start diagnoses external subagent ownership and security level", a
     let sessionStart:
       | ((event: unknown, ctx: ExtensionContext) => unknown)
       | undefined;
+    let onCall: typeof sessionStart;
+    let shutdown: typeof sessionStart;
     const notifications: Array<{ message: string; level: string }> = [];
     const pi = {
       registerTool() {},
@@ -574,6 +577,8 @@ test("session start diagnoses external subagent ownership and security level", a
         handler: (event: unknown, ctx: ExtensionContext) => unknown,
       ) {
         if (event === "session_start") sessionStart = handler;
+        if (event === "tool_call") onCall = handler;
+        if (event === "session_shutdown") shutdown = handler;
       },
       getActiveTools() {
         return [...diagnosticCase.activeTools];
@@ -586,6 +591,8 @@ test("session start diagnoses external subagent ownership and security level", a
       subagentProvider: "pi-subagents",
       allowedNativeAgents: ["worker"],
     });
+    const id = `native-${diagnosticCase.level}`;
+    const file = join(agentDir, id + ".jsonl");
     const ctx = {
       cwd: process.cwd(),
       hasUI: true,
@@ -594,14 +601,34 @@ test("session start diagnoses external subagent ownership and security level", a
           notifications.push({ message, level });
         },
       },
-      sessionManager: { getSessionId: () => `native-${diagnosticCase.level}` },
+      sessionManager: { getSessionId: () => id, getSessionFile: () => file },
     } as unknown as ExtensionContext;
 
     if (diagnosticCase.fails) {
       await assert.rejects(sessionStart?.({}, ctx) as Promise<unknown>, diagnosticCase.expected);
+      assert.equal(resolveCurrentSubagentCapabilityCeiling(id), undefined);
+      assert.equal(resolveCurrentSubagentCapabilityCeiling(file), undefined);
       continue;
     }
+    const verifyRestrictions = () => {
+      for (const key of [id, file]) {
+        const ceiling = resolveCurrentSubagentCapabilityCeiling(key);
+        assert.deepEqual(ceiling?.allowedAgents, ["worker"]);
+        assert.deepEqual(ceiling?.allowedTools, ["bash", "find", "grep", "ls", "read"]);
+      }
+    };
     await sessionStart?.({}, ctx);
+    try {
+      verifyRestrictions();
+      assert.ok(onCall);
+      assert.equal(await onCall({ toolName: "subagent", input: { agent: "worker", async: true, task: "Check" } }, ctx), undefined);
+      verifyRestrictions();
+    } finally {
+      assert.ok(shutdown);
+      await shutdown({}, ctx);
+    }
+    assert.equal(resolveCurrentSubagentCapabilityCeiling(id), undefined);
+    assert.equal(resolveCurrentSubagentCapabilityCeiling(file), undefined);
 
     const diagnostic = notifications.find(({ message }) =>
       diagnosticCase.expected.test(message),
