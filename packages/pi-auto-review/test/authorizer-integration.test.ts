@@ -3546,16 +3546,24 @@ for (const mode of ["tui","rpc"]) for (const resolution of ["user_approved","aut
 }
 
 
-test("automatic Bash path caps describe the actual shell route", async () => {
- const instance=harness(allow,{config:config({interactionMode:"automatic"})});
- try {
-  const result=await instance.authorize("external_directory_read",{toolName:"bash",command:"cat /tmp/reviewed"});
-  assert.equal(result.decision.approved,false);assert.equal(result.terminalCalls,0);
-  assert.match(JSON.stringify(result),/This Bash command/);
-  assert.match(JSON.stringify(result),/bash_escalate/);
-  assert.doesNotMatch(JSON.stringify(result),/native file tool/);
-  assert.equal(instance.modelContexts.length,0);
- } finally {instance.dispose();}
+test("automatic Bash path caps explain escalation to the agent and the user", async () => {
+  const instance = harness(allow, {config: config({interactionMode: "automatic"}), interactiveTui: true});
+  try {
+    const result = await instance.authorize("external_directory_read", {toolName: "bash", command: "cat /tmp/reviewed"});
+    assert.equal(result.decision.approved, false);
+    assert.equal(result.terminalCalls, 0);
+    assert.equal(instance.modelContexts.length, 0);
+    const notice = renderedWidgetLines(instance.widgets.at(-1)).join(" ");
+    for (const text of [JSON.stringify(result), notice]) {
+      assert.match(text, /This Bash command requires escalation/);
+      assert.match(text, /bash_escalate/);
+      assert.match(text, /exact command/);
+      assert.match(text, /automatic review/);
+      assert.doesNotMatch(text, /human confirmation|manual override|native file tool|Do not repeat unchanged/i);
+    }
+  } finally {
+    instance.dispose();
+  }
 });
 
 test("automatic deferrals request evidence without contradicting the recovery advice", async () => {
