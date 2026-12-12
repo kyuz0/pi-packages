@@ -116,6 +116,9 @@ export type PiAutoReviewExtensionOptions = {
   allowUntrustedWorkspace?: boolean;
 };
 
+const BASH_PATH_ESCALATION =
+  "This Bash command requires escalation. If needed, use bash_escalate for routine automatic review. Include the exact command and a brief reason.";
+
 const POLICY_AUDIT_ENTRY_TYPE = "pi-auto-review-policy-audit";
 
 // Headings flagged for "this is actionable" emphasis. The visual weight
@@ -340,7 +343,7 @@ export function createPiAutoReviewExtension(
         if (config.interactionMode !== "interactive" && boundedRequest(request.surface)) return {
           outcome: "deny", riskLevel: "medium", userAuthorization: "unknown",
           rationale: request.toolName === "bash"
-            ? "This Bash command accesses a path that requires human confirmation in the inner sandbox. Use bash_escalate for the exact reviewed outer-container command."
+            ? BASH_PATH_ESCALATION
             : "This file access requires human confirmation. Automatic mode never prompts. Use sandboxed bash for allowed files, or bash_escalate for the exact reviewed command.",
         };
         try {
@@ -862,6 +865,10 @@ export function createPiAutoReviewExtension(
             kind: "deny", reason: "The session changed during review. Review this action again in the current session; no permission was granted.",
           };
           const rationale = result?.summary.controllerFailure ?? decision.review.rationale;
+          // The original command stays denied. An escalation is a separate
+          // review request, so generic denial and override advice is misleading.
+          const bashPathEscalation = decision.kind === "deny" && decision.denialSource === "reviewer" &&
+            request.toolName === "bash" && boundedRequest(surface) && rationale === BASH_PATH_ESCALATION;
           const allowCapped =
             decision.kind === "allow" && boundedRequest(surface);
           const autoConfirmQueued =
@@ -897,7 +904,7 @@ export function createPiAutoReviewExtension(
               : rationale,
             recoveryCommand:
               decision.kind === "deny"
-                ? decision.recoveryCommand
+                ? (bashPathEscalation ? undefined : decision.recoveryCommand)
                 : undefined,
             ...reviewMeta,
           };
@@ -954,6 +961,7 @@ export function createPiAutoReviewExtension(
           if (config.interactionMode !== "interactive" && allowCapped) return {
             kind: "deny", reason: "This file tool requires human confirmation under the permission policy. Automatic mode never prompts. Use sandboxed bash for allowed files, or bash_escalate with the exact command and justification for automatic review.",
           };
+          if (bashPathEscalation) return { kind: "deny", reason: rationale };
           if (config.interactionMode !== "interactive" && decision.kind !== "allow") return {
             kind: "deny", reason: rationale + (decision.kind === "deny" && decision.denialSource === "hard-deny"
               ? " " + LOCAL_HARD_DENY_AGENT_INSTRUCTION
