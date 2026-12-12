@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {
   existsSync,
   mkdirSync,
+  readFileSync,
   mkdtempSync,
   rmSync,
   writeFileSync,
@@ -384,6 +385,51 @@ test("degrades (no writable temp) when a temp dir cannot be created", async () =
       "allowWrite should stay unchanged when temp is unavailable",
     );
     assert.deepEqual(probe.allowRead, [workspace]);
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+rpcTest("concurrent container brokers protect mount setup but allow overlapping commands", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "pi-broker-mounts-"));
+  const broker = fileURLToPath(new URL("../src/srt-broker.mjs", import.meta.url));
+  const realBwrap = spawnSync("which", ["bwrap"], { encoding: "utf8" }).stdout.trim();
+  assert.ok(realBwrap);
+  try {
+    mkdirSync(join(workspace, ".pi"));
+    // Probe the actual setup boundary, then delegate every mount to bwrap.
+    // Without coordination the other broker can unlink a planned bind here.
+    writeFileSync(join(workspace, "bwrap"), `#!/bin/sh
+if [ "$1" = --new-session ]; then
+  /usr/bin/flock -n "$BROKER_FILE" true && exit 90
+  [ "$?" = 1 ] || exit 91
+  echo setup >> "$SETUP_LOG"
+fi
+exec "$REAL_BWRAP" "$@"
+`, { mode: 0o755 });
+    const setupLog = join(workspace, "setup.log");
+    const run = async (name: string, peer: string, dir: string) => {
+      let output = "";
+      const result = await runSandboxedCommand({
+        cwd: workspace,
+        env: { ...process.env, PI_SANDBOX_CONTAINER: "1", PATH: workspace + ":" + process.env.PATH,
+          BROKER_FILE: broker, REAL_BWRAP: realBwrap, SETUP_LOG: setupLog },
+        command: `set -e
+          touch ${name}
+          while [ ! -f ${peer} ]; do sleep 0.05; done
+          if (mkdir -p .pi/extensions/pi-sandbox && touch .pi/extensions/pi-sandbox/config.json) 2>/dev/null; then exit 92; fi
+          cd ${dir}
+          printf '%s' ${name}`,
+        timeout: 60,
+        onData(data) { output += data.toString(); },
+        review: async () => "deny",
+      });
+      assert.equal(result.exitCode, 0, output);
+      assert.equal(output, name);
+    };
+    const results = await Promise.allSettled([run("one", "two", "/tmp"), run("two", "one", ".")]);
+    for (const result of results) if (result.status === "rejected") throw result.reason;
+    assert.equal(readFileSync(setupLog, "utf8"), "setup\nsetup\n");
   } finally {
     rmSync(workspace, { recursive: true, force: true });
   }
