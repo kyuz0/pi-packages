@@ -41,6 +41,7 @@ import {
   PI_SANDBOX_ACKNOWLEDGEMENT,
   terminalChildrenHaveSandboxAcknowledgement,
   type CapabilityCeilingHandle,
+  type PiSubagentsNativeRuntime,
 } from "./pi-subagents-native.ts";
 
 const EXTENSION_NAME = "pi-sandbox";
@@ -61,9 +62,23 @@ function sessionId(ctx: ExtensionContext): string {
   return ctx.sessionManager.getSessionId();
 }
 
-function piSubagentsSessionId(ctx: ExtensionContext): string {
-  const getSessionFile = (ctx.sessionManager as { getSessionFile?: () => string | null | undefined }).getSessionFile;
-  return getSessionFile?.call(ctx.sessionManager) ?? ctx.sessionManager.getSessionId();
+function registerSessionCeiling(
+  runtime: PiSubagentsNativeRuntime,
+  ctx: ExtensionContext,
+  allowedAgents: readonly string[],
+): CapabilityCeilingHandle {
+  const id = ctx.sessionManager.getSessionId();
+  const primary = runtime.registerCeiling(id, allowedAgents);
+  try {
+    // Before pi-subagents 0.83.1, background launches also used the saved file.
+    const file = ctx.sessionManager.getSessionFile?.();
+    if (!file || file === id) return primary;
+    const legacy = runtime.registerCeiling(file, allowedAgents);
+    return { dispose() { legacy.dispose(); primary.dispose(); } };
+  } catch (error) {
+    primary.dispose();
+    throw error;
+  }
 }
 
 function isPiSubagentsSource(
@@ -569,10 +584,7 @@ async function performRegistration(
             ctx.model?.provider,
           );
           capabilityCeiling?.dispose();
-          capabilityCeiling = nativeRuntime!.registerCeiling(
-            piSubagentsSessionId(ctx),
-            validatedNativeAgents,
-          );
+          capabilityCeiling = registerSessionCeiling(nativeRuntime!, ctx, validatedNativeAgents);
         } catch (error) {
           return {
             block: true,
@@ -616,10 +628,7 @@ async function performRegistration(
         ctx.cwd,
         ctx.model?.provider,
       );
-      capabilityCeiling = nativeRuntime!.registerCeiling(
-        piSubagentsSessionId(ctx),
-        validatedNativeAgents,
-      );
+      capabilityCeiling = registerSessionCeiling(nativeRuntime!, ctx, validatedNativeAgents);
       const ownership = externalSubagentDiagnostic(pi);
       if (ownership.level === "warning") {
         capabilityCeiling.dispose();
