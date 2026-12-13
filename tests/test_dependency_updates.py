@@ -194,7 +194,7 @@ class PromotionTests(unittest.TestCase):
 
 
 class BotWorkflowTests(unittest.TestCase):
-    def invoke(self, *, merge=False, expected='tree', candidate='tree', dirty=True, previous_success=False):
+    def invoke(self, *, merge=False, expected='tree', candidate='tree', dirty=True, previous_success=False, workflow_path=None):
         calls = []
         sha = 'a' * 40
         def run(*args):
@@ -235,7 +235,8 @@ class BotWorkflowTests(unittest.TestCase):
         event_path = Path(temporary) / 'event.json'
         event_path.write_text(json.dumps({'workflow_run': {'id': 123, 'run_attempt': 1, 'conclusion': 'success',
             'event': 'workflow_dispatch', 'head_repository': {'full_name': promotion.REPOSITORY},
-            'head_branch': promotion.BRANCH if merge else 'main', 'head_sha': sha}}))
+            'head_branch': promotion.BRANCH if merge else 'main', 'head_sha': sha,
+            'path': workflow_path or '.github/workflows/' + promotion.WORKFLOW}}))
         with patch.object(promotion, 'run', side_effect=run), patch.object(promotion, 'api', side_effect=api), \
              patch.object(promotion, 'restore_artifact', return_value={}), patch.object(promotion, 'validate_metadata_changes'), \
              patch.dict(promotion.os.environ, {'GITHUB_REPOSITORY': promotion.REPOSITORY, 'GITHUB_EVENT_NAME': 'workflow_run', 'GITHUB_EVENT_PATH': str(event_path),
@@ -243,6 +244,27 @@ class BotWorkflowTests(unittest.TestCase):
              patch('sys.argv', ['dependency-pr.py', '--artifact', temporary]):
             promotion.main()
         return calls
+
+    def test_publisher_rejects_even_a_green_preview_before_reading_its_artifact(self):
+        for dependency_branch in (False, True):
+            with self.subTest(dependency_branch=dependency_branch), self.assertRaisesRegex(
+                    ValueError, 'successful trusted-repository maintenance run'):
+                self.invoke(merge=dependency_branch, workflow_path='.github/workflows/compat-preview.yml')
+
+    def test_test_only_workflow_has_disjoint_event_and_artifact(self):
+        workflows = SCRIPT.parent.parent / '.github/workflows'
+        preview = (workflows / 'compat-preview.yml').read_text()
+        publisher = (workflows / 'dependency-publish.yml').read_text()
+        self.assertIn('workflow_dispatch:', preview)
+        self.assertIn('permissions:\n  contents: read', preview)
+        self.assertNotIn('secrets.', preview)
+        self.assertNotIn('trusted-dependency-update', preview)
+        self.assertNotIn(': write', preview)
+        self.assertIn('name: dependency-compatibility-preview', preview)
+        self.assertIn('uses: ./.github/actions/compatibility-suite', preview)
+        self.assertIn('workflows: [pi-subagents compatibility]', publisher)
+        self.assertNotIn(preview.splitlines()[0].removeprefix('name: '), publisher)
+        self.assertIn('name: trusted-dependency-update', publisher)
 
     def test_matching_candidate_merges_exact_tested_head_then_dispatches_main(self):
         calls = self.invoke(merge=True)

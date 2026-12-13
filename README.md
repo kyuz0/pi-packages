@@ -125,6 +125,21 @@ child acknowledgement. Its model portion uses
 only already-exported credentials and prints `SKIP` rather than claiming
 success when model setup is absent.
 
+To test upstream updates immediately without opening a PR or changing either
+repository, run **Preview dependency compatibility (test only)** on `main`:
+
+```bash
+gh workflow run compat-preview.yml --repo kyuz0/pi-packages --ref main
+```
+
+The preview generates the candidate lock and source selections in a disposable
+runner and runs the same deterministic source suite against that candidate. Its
+artifact records the generated patch, resolution and source tree, but cannot
+trigger the publisher. No publication credentials or paid-model secrets are
+used. Preview success is source-side evidence only, not packaged Pi/FrostPi
+qualification. The scheduled maintenance path below still verifies the packaged
+clients against the exact PR head before any merge.
+
 The existing compatibility workflow runs deterministic tests on pushes, pull
 requests and each night. Its nightly refresh checks stable dependency releases,
 updates workspace declarations and the lock, and selects matching native source
@@ -145,7 +160,7 @@ synthetic model. It records the Factory revision and image digest. Native helper
 compilation runs inside that image.
 
 The optional paid-model job runs only when explicitly selected in a manual
-workflow run on `main`, with `PI_SUBAGENTS_GATE_MODEL` and a matching credential
+maintenance workflow run on `main`, with `PI_SUBAGENTS_GATE_MODEL` and a matching credential
 secret configured. Dependency candidates receive no model credentials.
 
 ## Container policy entry points

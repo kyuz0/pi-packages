@@ -213,6 +213,7 @@ def main():
         event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
         workflow = event['workflow_run']
         if (os.environ.get('GITHUB_EVENT_NAME') != 'workflow_run' or workflow['conclusion'] != 'success'
+                or workflow.get('path') != '.github/workflows/' + WORKFLOW
                 or workflow['event'] not in ('schedule', 'workflow_dispatch')
                 or workflow['head_repository']['full_name'] != REPOSITORY
                 or workflow['head_branch'] not in ('main', BRANCH)):

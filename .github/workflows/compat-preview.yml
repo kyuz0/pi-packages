@@ -1,0 +1,46 @@
+name: Preview dependency compatibility (test only)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-dependency-preview
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    name: Resolve and test dependency candidate
+    if: github.repository == 'kyuz0/pi-packages' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Generate a candidate without write credentials
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/dependency-preview"
+          python3 scripts/update-dependencies.py --apply --output "$RUNNER_TEMP/dependency-preview/resolution.json"
+          python3 scripts/dependency-pr.py --generate "$RUNNER_TEMP/dependency-preview"
+      - uses: ./.github/actions/compatibility-suite
+      - name: Verify the tested candidate still matches its receipt
+        run: |
+          git diff --exit-code
+          python3 -c 'import json, subprocess, sys
+          receipt = json.load(open(sys.argv[1]))
+          assert subprocess.check_output(["git", "write-tree"], text=True).strip() == receipt["tree"], "Candidate changed during testing"' \
+            "$RUNNER_TEMP/dependency-preview/receipt.json"
+      - name: Save preview evidence (not eligible for publication)
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-compatibility-preview
+          path: ${{ runner.temp }}/dependency-preview
+          if-no-files-found: error
