@@ -256,14 +256,19 @@
            channel: "heartbeat",
 --- a/node_modules/@gotgenes/pi-permission-system/src/authority/local-user-authorizer.ts
 +++ b/node_modules/@gotgenes/pi-permission-system/src/authority/local-user-authorizer.ts
-@@ -101,6 +101,7 @@
-     return this.deps.requestPermissionDecision(
+@@ -154,8 +154,12 @@
+   async ask(followUp?: FollowUp): Promise<PermissionPromptDecision> {
+     const preferences = this.deps.getPromptPreferences();
++    const forwarded: AbortSignal | undefined = Object.getOwnPropertyDescriptor(
++      this.details, Symbol.for("pi-auto-review:forwarded-signal"),
++    )?.value;
+     const choice = await this.deps.requestPermissionDecision(
        {
          mode: this.deps.mode,
-+        managedSignal: Object.getOwnPropertyDescriptor(details, Symbol.for("pi-auto-review:forwarded-signal"))?.value,
++        managedSignal: forwarded ? AbortSignal.any([this.released, forwarded]) : this.released,
          ui: this.deps.ui,
-         ...this.deps.getPromptPreferences(),
-         notice: describePromptNotice(
+         ...preferences,
+         // The terminal was told when the prompt first opened.
 --- a/node_modules/@gotgenes/pi-permission-system/src/authority/permission-forwarding.ts
 +++ b/node_modules/@gotgenes/pi-permission-system/src/authority/permission-forwarding.ts
 @@ -172,6 +172,7 @@
@@ -307,7 +312,7 @@
 @@ -104,11 +105,11 @@
    payload: PromptPayload,
    options?: RequestPermissionOptions,
- ): Promise<PermissionPromptDecision> {
+ ): Promise<PromptChoice> {
 -  const window = AnswerWindow.open(view.promptTimeoutMs);
 +  const window = AnswerWindow.open(view.promptTimeoutMs, view.managedSignal);
    const surface = chooseDecisionSurface(view, title, payload, options);
