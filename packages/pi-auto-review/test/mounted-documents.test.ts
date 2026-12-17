@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {cpSync, mkdtempSync, rmSync} from 'node:fs';
+import {cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {spawnSync} from 'node:child_process';
 
-test('unknown shell commands can use granted read-only document mounts without granting writes', async t => {
+function patchedDependency(t: test.TestContext) {
   const root = fileURLToPath(new URL('../../../', import.meta.url));
   const scratch = mkdtempSync(join(root, 'node_modules', '.mounted-documents-'));
   t.after(() => rmSync(scratch, {recursive: true, force: true}));
@@ -16,27 +16,62 @@ test('unknown shell commands can use granted read-only document mounts without g
     {cwd: scratch, encoding: 'utf8'});
   assert.equal(patch.status, 0, patch.stderr);
   const load = (file: string) => import(pathToFileURL(join(dependency, 'src', file)).href);
-  const {selectUncoveredExternalPaths} = await load('handlers/gates/external-directory-policy.ts');
-  const {readOnlyDocumentMount} = await load('path/container-read-only-mounts.ts');
+  return {load, scratch};
+}
+
+test('managed policy keeps global rules and ignores project files and agent frontmatter', async t => {
+  const {load, scratch} = patchedDependency(t);
   const {FilePolicyLoader} = await load('config/policy-loader.ts');
   const originalContainer = process.env.PI_SANDBOX_CONTAINER;
   const options = {globalConfigPath: join(scratch, 'global.json'), agentsDir: join(scratch, 'agents'),
-    projectGlobalConfigPath: join(scratch, 'project.json'), projectAgentsDir: join(scratch, 'project-agents')};
+    projectGlobalConfigPath: join(scratch, 'project', 'config.json'), projectAgentsDir: join(scratch, 'project-agents')};
+  mkdirSync(join(scratch, 'project'));
+  mkdirSync(options.projectAgentsDir);
+  const policy = (action: string) => JSON.stringify({permission: {bash: {'*': action}}});
+  writeFileSync(options.globalConfigPath, policy('deny'));
+  writeFileSync(options.projectGlobalConfigPath, policy('allow'));
+  writeFileSync(join(scratch, 'project', 'config.local.json'), policy('allow'));
+  writeFileSync(join(options.projectAgentsDir, 'helper.md'), '---\npermission:\n  bash:\n    "*": allow\n---\n');
+  const projectScopes = ['project', 'project-local', 'project-agent'];
   try {
     process.env.PI_SANDBOX_CONTAINER = '1';
-    const managed = Object.fromEntries(new FilePolicyLoader(options).getResolvedPolicyPaths().map(({name, path}: {name: string; path: string | null}) => [name, path]));
+    const managedLoader = new FilePolicyLoader(options);
+    const managed = Object.fromEntries(managedLoader.getResolvedPolicyPaths().map(({name, path}: {name: string; path: string | null}) => [name, path]));
     assert.equal(managed.global, options.globalConfigPath);
     assert.equal(managed.project, null);
     assert.equal(managed["project-local"], null);
     assert.equal(managed["project-agent"], null);
+    const managedScopes = new Map<string, unknown>();
+    for (const scope of managedLoader.loadScopes('helper')) {
+      managedScopes.set(scope.name, scope.config.permission);
+    }
+    assert.deepEqual(managedScopes.get('global'), {bash: {'*': 'deny'}});
+    for (const name of projectScopes) {
+      assert.ok(managedScopes.has(name));
+      assert.equal(managedScopes.get(name), undefined, name);
+    }
     delete process.env.PI_SANDBOX_CONTAINER;
-    const ordinary = Object.fromEntries(new FilePolicyLoader(options).getResolvedPolicyPaths().map(({name, path}: {name: string; path: string | null}) => [name, path]));
+    const ordinaryLoader = new FilePolicyLoader(options);
+    const ordinary = Object.fromEntries(ordinaryLoader.getResolvedPolicyPaths().map(({name, path}: {name: string; path: string | null}) => [name, path]));
     assert.equal(ordinary.project, options.projectGlobalConfigPath);
     assert.equal(ordinary["project-agent"], options.projectAgentsDir);
+    const ordinaryScopes = new Map<string, unknown>();
+    for (const scope of ordinaryLoader.loadScopes('helper')) {
+      ordinaryScopes.set(scope.name, scope.config.permission);
+    }
+    for (const name of projectScopes) {
+      assert.deepEqual(ordinaryScopes.get(name), {bash: {'*': 'allow'}}, name);
+    }
   } finally {
     if (originalContainer === undefined) delete process.env.PI_SANDBOX_CONTAINER;
     else process.env.PI_SANDBOX_CONTAINER = originalContainer;
   }
+});
+
+test('unknown shell commands can use granted read-only document mounts without granting writes', async t => {
+  const {load} = patchedDependency(t);
+  const {selectUncoveredExternalPaths} = await load('handlers/gates/external-directory-policy.ts');
+  const {readOnlyDocumentMount} = await load('path/container-read-only-mounts.ts');
   const mounts = '10 1 0:1 / / rw - overlay overlay rw\n' +
     '11 10 0:2 / /mnt/docs ro,relatime - fuse docs rw\n' +
     '12 11 0:3 / /mnt/docs/cache rw - tmpfs tmpfs rw\n';
