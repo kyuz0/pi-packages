@@ -40,7 +40,7 @@
     "typescript": "^7.1.2"
   },
   "dependencies": {
-    "@anthropic-ai/sandbox-runtime": "0.0.83",
+    "@anthropic-ai/sandbox-runtime": "0.0.84",
     "@earendil-works/pi-ai": "1.10.0",
     "@earendil-works/pi-coding-agent": "1.10.0",
     "@gotgenes/pi-permission-system": "53.0.0",
