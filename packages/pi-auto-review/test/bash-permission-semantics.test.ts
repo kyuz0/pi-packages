@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-// These real permission-system internals are verified against 40.1.1. Like
-// authorizer-integration.test.ts, this file is excluded from tsc and loaded
-// through register-external-ts.mjs because upstream uses extensionless imports.
+// Load permission-system internals through register-external-ts.mjs because
+// upstream uses extensionless imports.
 import { BashProgram } from "../../../node_modules/@gotgenes/pi-permission-system/src/access-intent/bash/program.ts";
 import { resolveBashCommandCheck } from "../../../node_modules/@gotgenes/pi-permission-system/src/handlers/gates/bash-command.ts";
 import { GateRunner } from "../../../node_modules/@gotgenes/pi-permission-system/src/handlers/gates/runner.ts";
@@ -14,6 +13,7 @@ import { buildToolAskPayload } from "../../../node_modules/@gotgenes/pi-permissi
 import { SessionRules } from "../../../node_modules/@gotgenes/pi-permission-system/src/session/session-rules.ts";
 import { boundaryRequest } from "../src/review/input.ts";
 
+const noUnrestrictedGrants = { grantFor: () => null };
 const cwd = "/repo";
 const normalizer = new PathNormalizer(posixPathFlavor, cwd);
 
@@ -105,7 +105,7 @@ test("a wrapper unit's session grant cannot approve an asking or denied sibling"
         assert.equal(details.payload.request.value, "git push origin main");
         return { approved: false, state: "denied", decidedBy: { kind: "user" } };
       },
-    }, { writeReviewLog() {}, emitDecision(event) { decisions.push(event); } }, () => false);
+    }, { writeReviewLog() {}, emitDecision(event) { decisions.push(event); } }, noUnrestrictedGrants);
 
     const soloProgram = await BashProgram.parse(granted, normalizer);
     const solo = resolveBashCommandCheck(granted, soloProgram.commands(), undefined, resolver);
@@ -157,7 +157,7 @@ test("GateRunner cannot fast-path a session-sourced check clamped to ask", async
       prompts++;
       return { approved: false, state: "denied", decidedBy: { kind: "user" } };
     },
-  }, { writeReviewLog() {}, emitDecision() {} }, () => false);
+  }, { writeReviewLog() {}, emitDecision() {} }, noUnrestrictedGrants);
   const check = { toolName: "bash", command: "unknown", state: "ask" as const, source: "session" as const, origin: "session" as const };
   assert.equal((await runner.run(descriptor("unknown", check), null)).action, "block");
   assert.equal(prompts, 1);
