@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { isIPv6 } from "node:net";
 import { homedir } from "node:os";
 import { isAbsolute, join, parse, resolve } from "node:path";
 import { NetworkConfigSchema } from "@anthropic-ai/sandbox-runtime";
@@ -124,6 +125,9 @@ function hasValidDomainLabels(
     ? pattern.slice(0, -portMatch[0].length)
     : pattern;
   if (portMatch && Number(portMatch[1]) > 65_535) return false;
+  if (hostPattern.startsWith("[") && hostPattern.endsWith("]")) {
+    return !hostPattern.includes("%") && isIPv6(hostPattern.slice(1, -1));
+  }
   if (hostPattern === "*") return allowDenyAll;
   const hostname = hostPattern.startsWith("*.")
     ? hostPattern.slice(2)
