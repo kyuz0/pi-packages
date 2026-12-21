@@ -13,25 +13,16 @@
          if (params.task !== undefined && typeof params.task !== "string") {
              return { ok: false, error: "Structured single-child task must be a string when provided.", mode: "workflow" };
          }
---- a/node_modules/pi-subagents/src/extension/schemas.js
-+++ b/node_modules/pi-subagents/src/extension/schemas.js
-@@ -142,7 +142,7 @@
-     })),
-     capabilities: Type.Optional(Type.Boolean({ description: "list: compact capability rows/details without system prompts." })),
-     search: Type.Optional(Type.String({ minLength: 1, description: "list: case-insensitive match on agent name, alias, or description." })),
--    name: Type.Optional(Type.String({ description: "schedule.create name." })),
-+    name: Type.Optional(Type.String({ description: "Display name for one child (1–80 characters), or the schedule.create name." })),
-     id: Type.Optional(Type.String({
-         description: "Run id/prefix for status/control."
-     })),
-@@ -270,6 +270,7 @@
- /** Values the model passes in `options`, checked with the same property schemas as flat callers. */
- export const SubagentOptionParams = Type.Object(SubagentOptionProperties, { additionalProperties: false });
- const ModelTopLevelProperties = {
-+    name: ModelProperties.name,
-     agent, task, workflow, args, async, model, cwd, worktree, output, action, id, message,
-     options: Type.Optional(Type.Unsafe({ type: "object", additionalProperties: true, description: "Every field not listed here, such as acceptance, timeoutMs, context, view and index; guide tool-reference/parameter-reference." })),
-     // Appended after options so the earlier fields keep their order.
+--- a/node_modules/pi-subagents/src/extension/core-tools.js
++++ b/node_modules/pi-subagents/src/extension/core-tools.js
+@@ -16,6 +16,7 @@
+ const LAUNCH = strict({
+     agent: str("Agent name: scout reads, worker edits, reviewer reviews; subagent_agents lists all"),
+     task: str("The child starts cold: goal, paths, what to return"),
++    name: str("Display name for one child (1–80 characters)."),
+     tasks: Type.Optional(Type.Array(TASK, { minItems: 1 })),
+     cwd: str(),
+     model: str("Omit: the agent's model, else this session's; a CLI agent without one uses its CLI's default"),
 --- a/node_modules/pi-subagents/src/runs/background/async-execution.js
 +++ b/node_modules/pi-subagents/src/runs/background/async-execution.js
 @@ -1972,6 +1972,7 @@
@@ -192,10 +183,10 @@
          }
 --- a/node_modules/pi-subagents/src/tui/render.js
 +++ b/node_modules/pi-subagents/src/tui/render.js
-@@ -520,7 +520,7 @@
-     const selectedStep = args.length === 0 ? laneStepForJob(job) : args[0];
-     const trace = laneTraceForJob(job);
+@@ -558,7 +558,7 @@
      const workspace = job.cwd ? boundedLaneValue(shortenPath(job.cwd)) : undefined;
+     // Compare before bounding: two long directories can share a bounded display value.
+     const workspaceIsSessionDir = job.cwd !== undefined && job.cwd === sessionCwd;
 -    const label = compactTaskText(selectedStep?.description, selectedStep?.label)
 +    const label = compactTaskText(selectedStep?.description, job.mode === "single" && selectedStep?.label === selectedStep?.sessionName ? undefined : selectedStep?.label)
          ?? boundedLaneValue(trace?.label)
