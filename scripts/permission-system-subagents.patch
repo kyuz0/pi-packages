@@ -214,10 +214,10 @@
    ): Promise<PermissionPromptDecision> {
      const check = request.accessIntent
        ? this.policy.resolve(request.accessIntent)
-@@ -494,8 +531,9 @@
-       "forwarded_permission.prompted",
-       floor === undefined ? logDetails : { ...logDetails, floor },
-     );
+@@ -505,8 +542,9 @@
+       ...(floor === undefined ? {} : { floor }),
+       ...(selfProtection === undefined ? {} : { selfProtection }),
+     });
 -    const details = buildForwardedAskDetails(request);
 -    const decision = await this.escalateAsk(details);
 +    const details = buildForwardedAskDetails(request, signal);
