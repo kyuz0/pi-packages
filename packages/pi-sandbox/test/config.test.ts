@@ -365,6 +365,19 @@ test("strict allowlist rejects host IPC only after all file layers are merged", 
   }
 });
 
+test("preserves exact IP destinations and ports in the sandbox network policy", () => {
+  const network = {
+    allowedDomains: ["10.89.0.1:4280", "[2001:db8::5]:4280"],
+    deniedDomains: ["[2001:db8::5]:4281"],
+  };
+  const parsed = parsePiSandboxConfig({ network });
+  assert.deepEqual(parsed.network.allowedDomains, network.allowedDomains);
+  assert.deepEqual(parsed.network.deniedDomains, network.deniedDomains);
+  for (const pattern of ["[::1]:65536", "[::1]:0", "[::1%lo]:443", "[2001:db8::/64]:443", "[example.org]:443", "[::g]:443"]) {
+    assert.throws(() => parsePiSandboxConfig({ network: { allowedDomains: [pattern] } }), /network/);
+  }
+});
+
 test("rejects malformed or invalid network policies with a precise path", () => {
   for (const network of [
     [],
