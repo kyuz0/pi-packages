@@ -39,8 +39,10 @@ export class SandboxBrowser {
     try {
       const runtime = join(this.#profile, 'browser/runtime');
       await mkdir(runtime, { recursive: true, mode: 0o700 });
-      await copyFile('/opt/betterwright/adblock-cache/ad-blocker-2.18.2.bin',
-        join(runtime, 'ad-blocker-2.18.2.bin'));
+      // Use the same cache format as the loader that seeded the image.
+      const { AD_BLOCK_CACHE_FILE } = await import('./node_modules/betterwright/dist/src/ad-blocker.js');
+      await copyFile(new URL('./adblock-cache/' + AD_BLOCK_CACHE_FILE, import.meta.url),
+        join(runtime, AD_BLOCK_CACHE_FILE));
       await mkdir(join(this.#profile, 'Default'), {mode:0o700});
       await writeFile(join(this.#profile, 'Default/Preferences'), JSON.stringify({
         credentials_enable_service:false, profile:{password_manager_enabled:false},
