@@ -83,8 +83,8 @@
            this.logger,
 --- a/node_modules/@gotgenes/pi-permission-system/src/authority/ask-dialog-queue.ts
 +++ b/node_modules/@gotgenes/pi-permission-system/src/authority/ask-dialog-queue.ts
-@@ -45,6 +45,13 @@
-  * between them and a released ask reads as its terminal entry.
+@@ -51,6 +51,13 @@
+  * terminal entry.
   */
  export class AskDialogQueue implements AskDialogAdmission, AskDialogRelease {
 +  /** Admit managed boundary confirmations alongside this node's native asks. */
@@ -139,7 +139,7 @@
  } from "./permission-forwarding";
  import type { PromptPermissionDetails } from "./permission-prompter";
  import type { SubagentSessionRegistry } from "./subagent-registry";
-@@ -112,9 +114,10 @@
+@@ -114,9 +116,10 @@
   */
  function buildForwardedAskDetails(
    request: ForwardedPermissionRequest,
@@ -151,7 +151,7 @@
      requestId: request.id,
      source: request.source ?? "tool_call",
      agentName: request.requesterAgentName || null,
-@@ -137,6 +140,15 @@
+@@ -139,6 +142,15 @@
        ? { accessIntent: toAccessFacts(request.accessIntent) }
        : {}),
    };
@@ -167,7 +167,7 @@
  }
  
  /**
-@@ -324,10 +336,33 @@
+@@ -338,10 +350,33 @@
        requestPath,
      };
  
@@ -205,7 +205,7 @@
  
      this.recordForwardedDecision(
        request,
-@@ -457,6 +492,8 @@
+@@ -481,6 +516,8 @@
    private async resolveDecision(
      request: ForwardedPermissionRequest,
      logDetails: Record<string, unknown>,
@@ -214,7 +214,7 @@
    ): Promise<PermissionPromptDecision> {
      const check = request.accessIntent
        ? this.policy.resolve(request.accessIntent)
-@@ -505,8 +542,9 @@
+@@ -525,8 +562,9 @@
        ...(floor === undefined ? {} : { floor }),
        ...(selfProtection === undefined ? {} : { selfProtection }),
      });
@@ -223,9 +223,9 @@
 +    const details = buildForwardedAskDetails(request, signal);
 +    const answer = await this.escalateAsk(details);
 +    const decision = invalidation?.() ?? answer;
-     // Announced before the grant-scope translation and before the response is
-     // written: the ask this session broadcast is over once someone here has
-     // answered it, whatever becomes of the file the child polls for (#610).
+     // Constraint: every escalated ask is announced, and only an escalated one.
+     // An answer from recorded authority opened no prompt, so it has none to
+     // clear. Announced before the grant-scope translation and before the
 --- a/node_modules/@gotgenes/pi-permission-system/src/authority/forwarder-context.ts
 +++ b/node_modules/@gotgenes/pi-permission-system/src/authority/forwarder-context.ts
 @@ -10,6 +10,7 @@
@@ -256,7 +256,8 @@
            channel: "heartbeat",
 --- a/node_modules/@gotgenes/pi-permission-system/src/authority/local-user-authorizer.ts
 +++ b/node_modules/@gotgenes/pi-permission-system/src/authority/local-user-authorizer.ts
-@@ -154,8 +154,12 @@
+@@ -159,9 +159,13 @@
+   /** Show the prompt; `followUp` is set when it is shown again. */
    async ask(followUp?: FollowUp): Promise<PermissionPromptDecision> {
      const preferences = this.deps.getPromptPreferences();
 +    const forwarded: AbortSignal | undefined = Object.getOwnPropertyDescriptor(
@@ -268,27 +269,27 @@
 +        managedSignal: forwarded ? AbortSignal.any([this.released, forwarded]) : this.released,
          ui: this.deps.ui,
          ...preferences,
-         // The terminal was told when the prompt first opened.
+         // Constraint: a prompt shown again rings no terminal notification,
 --- a/node_modules/@gotgenes/pi-permission-system/src/authority/permission-forwarding.ts
 +++ b/node_modules/@gotgenes/pi-permission-system/src/authority/permission-forwarding.ts
-@@ -172,6 +172,7 @@
- 
+@@ -187,6 +187,7 @@
+ /** Constraint: see constraints.md, "Forwarded fields are listed by name". */
  export type ForwardedPermissionRequest = {
    id: string;
 +  nativeApprovalGeneration?: string;
    createdAt: number;
    requesterSessionId: string;
    targetSessionId: string;
-@@ -332,7 +333,7 @@
-  * is draining its inbox. `"env"` means the target lives in another process,
-  * where that signal is unavailable.
+@@ -351,7 +352,7 @@
+  *
+  * Constraint: see constraints.md, "A forwarding target names the channel that judges it".
   */
 -export type PermissionForwardingTargetSource = "registry" | "env";
 +export type PermissionForwardingTargetSource = "registry" | "env" | "managed-runtime";
  
  /** The resolved forwarding target together with how it was found. */
  export interface PermissionForwardingTarget {
-@@ -374,6 +375,10 @@
+@@ -393,6 +394,10 @@
      const resolved = normalizePermissionForwardingSessionId(
        entry?.parentSessionId,
      );
