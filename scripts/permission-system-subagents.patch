@@ -213,7 +213,7 @@
 +    invalidation?: () => PermissionPromptDecision | undefined,
    ): Promise<PermissionPromptDecision> {
      const check = request.accessIntent
-       ? this.policy.resolve(request.accessIntent)
+       ? this.policy.resolve(request.accessIntent, request.id)
 @@ -525,8 +562,9 @@
        ...(floor === undefined ? {} : { floor }),
        ...(selfProtection === undefined ? {} : { selfProtection }),
